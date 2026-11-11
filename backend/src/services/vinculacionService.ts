@@ -6,7 +6,7 @@ import { SolicitudModel } from '../models/SolicitudModel';
 import { ConfiguracionModel } from '../models/ConfiguracionModel';
 
 export class VinculacionService {
-  static async aceptarOferta(id_solicitud: number, id_prestador: number, monto_ofertado: number, id_oferta?: number): Promise<{ id_vinculacion: number, telefono_prestador: string, cliente_telefono: string, cliente_nombres: string, cliente_apellidos: string, latitud: number, longitud: number, direccion: string }> {
+  static async aceptarOferta(id_solicitud: number, id_prestador: number, monto_ofertado: number, id_oferta?: number): Promise<{ id_vinculacion: number, telefono_prestador: string, cliente_telefono: string, cliente_nombres: string, cliente_apellidos: string, latitud: number, longitud: number, direccion: string, nuevo_saldo: number, saldo: number, comision_aplicada: number }> {
     const connection = await pool.getConnection();
     
     try {
@@ -124,7 +124,10 @@ export class VinculacionService {
         cliente_apellidos: clientData.apellidos || '',
         latitud: clientData.latitud || 0,
         longitud: clientData.longitud || 0,
-        direccion: clientData.direccion || ''
+        direccion: clientData.direccion || '',
+        nuevo_saldo: saldo_posterior,
+        saldo: saldo_posterior,
+        comision_aplicada: monto_comision
       };
     } catch (error) {
       await connection.rollback();
@@ -134,7 +137,7 @@ export class VinculacionService {
     }
   }
 
-  static async recargarSaldo(id_prestador: number, monto: number): Promise<void> {
+  static async recargarSaldo(id_prestador: number, monto: number): Promise<{ saldo_posterior: number }> {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -165,6 +168,7 @@ export class VinculacionService {
       }, connection);
 
       await connection.commit();
+      return { saldo_posterior };
     } catch (error) {
       await connection.rollback();
       throw error;

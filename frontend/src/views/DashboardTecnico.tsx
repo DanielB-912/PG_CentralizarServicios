@@ -180,7 +180,7 @@ const GeoQuoteAddress = ({ lat, lng, fallback }: { lat: number, lng: number, fal
 };
 
 export const DashboardTecnico = () => {
-  const { user, token, logout } = useContext(AuthContext);
+  const { user, token, logout, updateUser, refreshUser } = useContext(AuthContext);
 
   // Profile
   const [prestadorProfile, setPrestadorProfile] = useState<any>(null);
@@ -190,9 +190,15 @@ export const DashboardTecnico = () => {
                       prestadorProfile?.estado_activo === 0 || prestadorProfile?.estado_activo === false;
 
   // Wallet state
-  const [balance, setBalance] = useState(0);
+  const [balance, setBalance] = useState<number>(() => user?.prestador?.saldo !== undefined ? Number(user.prestador.saldo) : 0);
   const [showWalletModal, setShowWalletModal] = useState(false);
   const [customAmount, setCustomAmount] = useState('');
+
+  useEffect(() => {
+    if (user?.prestador?.saldo !== undefined) {
+      setBalance(Number(user.prestador.saldo));
+    }
+  }, [user?.prestador?.saldo]);
 
   // Credentials state
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'review'>('idle');
@@ -338,7 +344,12 @@ export const DashboardTecnico = () => {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       const data = await res.json();
-      if (data.saldo !== undefined) setBalance(data.saldo);
+      if (data.saldo !== undefined) {
+        const numSaldo = Number(data.saldo);
+        setBalance(numSaldo);
+        setPrestadorProfile((prev: any) => prev ? { ...prev, saldo: numSaldo } : prev);
+        updateUser({ prestador: { ...user?.prestador, saldo: numSaldo } });
+      }
     } catch (e) {
       console.error(e);
     }
@@ -388,6 +399,11 @@ export const DashboardTecnico = () => {
   const [selectedAmount, setSelectedAmount] = useState<number | null>(null);
 
   const handleSelectAmount = (amount: number) => {
+    if (balance < 0 && amount <= Math.abs(balance)) {
+      setCustomAmount(amount.toString());
+      toast.error(`Debe recargar un monto mínimo de Bs. ${Number((Math.abs(balance) + 0.1).toFixed(2))} para restablecer sus operaciones.`);
+      return;
+    }
     setSelectedAmount(amount);
     setRechargeStep(2);
   };
@@ -395,11 +411,15 @@ export const DashboardTecnico = () => {
   const handleCustomRechargeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const amount = parseFloat(customAmount);
-    if (amount > 0) {
-      handleSelectAmount(amount);
-    } else {
+    if (!amount || isNaN(amount) || amount <= 0) {
       toast.error('Ingrese un monto válido');
+      return;
     }
+    if (balance < 0 && amount <= Math.abs(balance)) {
+      toast.error(`Debe recargar un monto mínimo de Bs. ${Number((Math.abs(balance) + 0.1).toFixed(2))} para restablecer sus operaciones.`);
+      return;
+    }
+    handleSelectAmount(amount);
   };
 
   const simulateQRScan = () => {
@@ -416,7 +436,15 @@ export const DashboardTecnico = () => {
         });
         const data = await res.json();
         if (res.ok) {
+          const newSaldo = data.nuevo_saldo !== undefined ? Number(data.nuevo_saldo) : (data.saldo !== undefined ? Number(data.saldo) : null);
+          if (newSaldo !== null) {
+            setBalance(newSaldo);
+            setPrestadorProfile((prev: any) => prev ? { ...prev, saldo: newSaldo } : prev);
+            updateUser({ prestador: { ...user?.prestador, saldo: newSaldo } });
+          }
           await fetchSaldo();
+          await fetchPrestadorProfile();
+          if (refreshUser) await refreshUser();
           setShowWalletModal(false);
           setRechargeStep(1);
           setCustomAmount('');
@@ -492,6 +520,10 @@ export const DashboardTecnico = () => {
       toast.error('Cuenta suspendida temporalmente por la administración. No puedes enviar cotizaciones.');
       return;
     }
+    if (balance <= -50) {
+      toast.error('Límite operativo alcanzado (Bs. -50.00). Debe recargar su monedero hasta tener saldo positivo (> 0) para enviar nuevas ofertas.');
+      return;
+    }
     if (!ofertaMonto || isNaN(Number(ofertaMonto)) || Number(ofertaMonto) <= 0) {
       toast.error("Por favor, ingresa un monto válido en Bolivianos para enviar la cotización.");
       return;
@@ -533,6 +565,10 @@ export const DashboardTecnico = () => {
       toast.error('Cuenta suspendida temporalmente por la administración.');
       return;
     }
+    if (balance <= -50) {
+      toast.error('Límite operativo alcanzado (Bs. -50.00). Debe recargar su monedero hasta tener saldo positivo (> 0).');
+      return;
+    }
     try {
       const res = await axios.post('/api/vinculaciones/aceptar', {
         id_solicitud,
@@ -542,6 +578,15 @@ export const DashboardTecnico = () => {
       }, { headers: { Authorization: `Bearer ${token}` }});
       if (res.data.success) {
         toast.success(`¡Vinculación concretada! Contacta al cliente al teléfono: +591 ${res.data.cliente_telefono}. Coordina la visita técnica.`, { duration: 8000 });
+        const newSaldo = res.data.nuevo_saldo !== undefined ? Number(res.data.nuevo_saldo) : (res.data.saldo !== undefined ? Number(res.data.saldo) : null);
+        if (newSaldo !== null) {
+          setBalance(newSaldo);
+          setPrestadorProfile((prev: any) => prev ? { ...prev, saldo: newSaldo } : prev);
+          updateUser({ prestador: { ...user?.prestador, saldo: newSaldo } });
+        }
+        await fetchSaldo();
+        await fetchPrestadorProfile();
+        if (refreshUser) await refreshUser();
         setSolicitudSeleccionada(null);
         fetchMisCotizaciones();
         fetchFeed();
@@ -555,6 +600,10 @@ export const DashboardTecnico = () => {
   const handleRecotizarOferta = async (id_oferta: number) => {
     if (isSuspended) {
       toast.error('Cuenta suspendida temporalmente por la administración.');
+      return;
+    }
+    if (balance <= -50) {
+      toast.error('Límite operativo alcanzado (Bs. -50.00). Debe recargar su monedero hasta tener saldo positivo (> 0).');
       return;
     }
     if (!recotizarForm.monto || isNaN(Number(recotizarForm.monto)) || Number(recotizarForm.monto) <= 0) {
@@ -648,14 +697,16 @@ export const DashboardTecnico = () => {
         </div>
       </header>
 
-      {isSuspended && (
+      {(isSuspended || balance <= -50) && (
         <div className="bg-red-950/80 border-b border-red-500/40 px-6 py-3.5 flex items-center justify-between gap-4 text-red-200 shadow-md">
           <div className="flex items-center gap-3">
             <div className="p-1.5 bg-red-500/20 text-red-400 rounded-lg shrink-0">
               <AlertTriangle className="w-5 h-5" />
             </div>
             <p className="text-sm font-medium">
-              Cuenta suspendida temporalmente por la administración. Comuníquese con soporte para regularizar su cuenta o saldar comisiones pendientes.
+              {balance <= -50
+                ? "Límite operativo permitido alcanzado (Bs. -50.00). Su cuenta está restringida. Debe recargar su monedero hasta tener un saldo positivo (mayor a 0) para restablecer sus operaciones y enviar nuevas cotizaciones."
+                : "Cuenta suspendida temporalmente por la administración. Comuníquese con soporte para regularizar su cuenta o saldar comisiones pendientes."}
             </p>
           </div>
           <button
@@ -836,8 +887,17 @@ export const DashboardTecnico = () => {
                     <div className="flex items-center gap-3 text-rose-200">
                       <span className="text-2xl animate-pulse">⚠️</span>
                       <p className="text-sm">
-                        <strong className="text-rose-400">Tienes una comisión pendiente de regularizar (Saldo actual: Bs. {balance}).</strong><br/>
-                        Recarga tu monedero virtual para mantener tu cuenta completamente operativa.
+                        {balance <= -50 ? (
+                          <>
+                            <strong className="text-rose-400">Límite operativo permitido alcanzado (Bs. -50.00). Su cuenta está restringida.</strong><br/>
+                            Debe recargar su monedero hasta tener un saldo positivo (mayor a 0) para restablecer sus operaciones y enviar nuevas cotizaciones.
+                          </>
+                        ) : (
+                          <>
+                            <strong className="text-rose-400">Tienes una comisión pendiente de regularizar (Saldo actual: Bs. {balance}).</strong><br/>
+                            Recarga tu monedero virtual para mantener tu cuenta completamente operativa.
+                          </>
+                        )}
                       </p>
                     </div>
                     <button onClick={() => setShowWalletModal(true)} className="bg-rose-600 hover:bg-rose-500 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-md transition-all whitespace-nowrap">
@@ -848,9 +908,10 @@ export const DashboardTecnico = () => {
                 <div className="flex gap-2 bg-slate-900/50 p-1.5 rounded-2xl border border-slate-700/50 w-fit">
                   <button 
                     onClick={() => setActiveTab('feed')}
-                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 ${activeTab === 'feed' ? 'bg-primary text-white shadow-lg' : 'text-textSecondary hover:text-white'}`}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 ${activeTab === 'feed' ? 'bg-primary text-white shadow-lg' : 'text-textSecondary hover:text-white'} ${balance <= -50 ? 'opacity-80' : ''}`}
                   >
                     <MapPin className="h-4 w-4" /> Mapa de Demandas
+                    {balance <= -50 && <Lock className="h-3 w-3 text-rose-400 ml-1" />}
                   </button>
                   <button 
                     onClick={() => {
@@ -858,22 +919,43 @@ export const DashboardTecnico = () => {
                       markOffersAsSeen(misCotizaciones);
                       setHasUnseenUpdates(false);
                     }}
-                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 relative ${activeTab === 'cotizaciones' ? 'bg-primary text-white shadow-lg' : 'text-textSecondary hover:text-white'}`}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 relative ${activeTab === 'cotizaciones' ? 'bg-primary text-white shadow-lg' : 'text-textSecondary hover:text-white'} ${balance <= -50 ? 'opacity-80' : ''}`}
                   >
                     <ListTodo className="h-4 w-4" /> Mis Cotizaciones
-                    {hasUnseenUpdates && (
+                    {balance <= -50 && <Lock className="h-3 w-3 text-rose-400 ml-1" />}
+                    {hasUnseenUpdates && balance > -50 && (
                       <span className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-extrabold text-white animate-pulse shadow-[0_0_8px_rgba(244,63,94,0.6)]">!</span>
                     )}
                   </button>
                   <button 
                     onClick={() => setActiveTab('resenas')}
-                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 ${activeTab === 'resenas' ? 'bg-primary text-white shadow-lg' : 'text-textSecondary hover:text-white'}`}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 ${activeTab === 'resenas' ? 'bg-primary text-white shadow-lg' : 'text-textSecondary hover:text-white'} ${balance <= -50 ? 'opacity-80' : ''}`}
                   >
                     <span className="text-yellow-400">★</span> Mis Reseñas
+                    {balance <= -50 && <Lock className="h-3 w-3 text-rose-400 ml-1" />}
                   </button>
                 </div>
 
-                {activeTab === 'feed' && (
+                {balance <= -50 ? (
+                  <div className="glass-panel rounded-2xl p-8 sm:p-12 flex flex-col items-center justify-center text-center border-2 border-dashed border-rose-500/40 bg-rose-950/20 shadow-2xl min-h-[450px]">
+                    <div className="p-4 bg-rose-500/20 text-rose-400 rounded-full mb-4 ring-8 ring-rose-500/10">
+                      <AlertTriangle className="h-12 w-12" />
+                    </div>
+                    <h3 className="text-xl font-bold text-white mb-2">Restricción Operativa Estricta</h3>
+                    <p className="text-rose-200/90 text-sm max-w-md mb-6 leading-relaxed">
+                      Sección bloqueada por restricción de cuenta. Debe recargar su monedero hasta obtener un saldo positivo (mayor a 0) para volver a acceder.
+                    </p>
+                    <button
+                      onClick={() => setShowWalletModal(true)}
+                      className="bg-rose-600 hover:bg-rose-500 text-white px-6 py-2.5 rounded-xl font-semibold transition-all shadow-lg shadow-rose-600/25 flex items-center gap-2"
+                    >
+                      <Wallet className="w-5 h-5" />
+                      + Recargar Saldo
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {activeTab === 'feed' && (
                   <>
                     <div className="glass-panel rounded-2xl p-6 h-[400px] flex flex-col relative overflow-hidden">
                 <div className="absolute inset-0 z-0">
@@ -1010,8 +1092,9 @@ export const DashboardTecnico = () => {
                               />
                               <button 
                                 type="submit" 
-                                disabled={!ofertaMonto || isNaN(Number(ofertaMonto)) || Number(ofertaMonto) <= 0}
+                                disabled={balance <= -50 || isSuspended || !ofertaMonto || isNaN(Number(ofertaMonto)) || Number(ofertaMonto) <= 0}
                                 className="btn-primary px-6 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                                title={balance <= -50 ? "Límite operativo alcanzado (Bs. -50.00). Debe recargar su monedero." : ""}
                               >
                                 <Send className="h-4 w-4" /> Enviar
                               </button>
@@ -1020,7 +1103,16 @@ export const DashboardTecnico = () => {
                             <button type="button" onClick={() => setSolicitudSeleccionada(null)} className="text-sm text-textSecondary hover:text-white w-full text-center">Cancelar</button>
                           </form>
                         ) : (
-                          <button onClick={() => setSolicitudSeleccionada(sol.id_solicitud)} className="w-full btn-primary py-2 rounded-xl flex items-center justify-center gap-2">
+                          <button 
+                            disabled={balance <= -50 || isSuspended}
+                            onClick={() => setSolicitudSeleccionada(sol.id_solicitud)} 
+                            className={`w-full py-2 rounded-xl flex items-center justify-center gap-2 transition-all ${
+                              (balance <= -50 || isSuspended)
+                                ? 'bg-slate-700/50 text-slate-400 cursor-not-allowed border border-slate-600'
+                                : 'btn-primary'
+                            }`}
+                            title={balance <= -50 ? "Límite operativo alcanzado (Bs. -50.00). Debe recargar su monedero." : ""}
+                          >
                             Enviar Cotización
                           </button>
                         )}
@@ -1208,6 +1300,8 @@ export const DashboardTecnico = () => {
                 </div>
               </div>
             )}
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1240,15 +1334,29 @@ export const DashboardTecnico = () => {
                 <p className="text-sm text-textSecondary mb-6">Selecciona o ingresa el monto en Bolivianos.</p>
 
                 <div className="grid grid-cols-3 gap-3 mb-6">
-                  {[20, 50, 100].map(amt => (
-                    <button
-                      key={amt}
-                      onClick={() => handleSelectAmount(amt)}
-                      className="bg-slate-800 hover:bg-primary hover:text-white border border-slate-700 text-textSecondary font-medium py-3 rounded-xl transition-colors"
-                    >
-                      Bs. {amt}
-                    </button>
-                  ))}
+                  {[20, 50, 100].map(amt => {
+                    const isInsufficient = balance < 0 && amt <= Math.abs(balance);
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => {
+                          setCustomAmount(amt.toString());
+                          if (!isInsufficient) {
+                            handleSelectAmount(amt);
+                          }
+                        }}
+                        className={`border font-medium py-3 rounded-xl transition-all ${
+                          isInsufficient
+                            ? 'bg-slate-800/40 border-slate-700/40 text-slate-500 line-through hover:border-rose-500/40'
+                            : 'bg-slate-800 hover:bg-primary hover:text-white border-slate-700 text-textSecondary'
+                        }`}
+                        title={isInsufficient ? `Debe recargar un monto mínimo de Bs. ${Number((Math.abs(balance) + 0.1).toFixed(2))}` : undefined}
+                      >
+                        Bs. {amt}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="relative flex items-center py-4">
@@ -1271,12 +1379,39 @@ export const DashboardTecnico = () => {
                         }
                       }}
                       placeholder="0.00"
-                      className="input-field pl-12 text-lg font-medium"
+                      className={`input-field pl-12 text-lg font-medium ${
+                        balance < 0 && (!customAmount || parseFloat(customAmount) <= Math.abs(balance))
+                          ? 'border-rose-500/60 focus:border-rose-500'
+                          : ''
+                      }`}
                       value={customAmount}
                       onChange={e => setCustomAmount(e.target.value)}
                     />
                   </div>
-                  <button type="submit" className="w-full btn-primary flex justify-center gap-2">
+
+                  {balance < 0 && (!customAmount || isNaN(parseFloat(customAmount)) || parseFloat(customAmount) <= Math.abs(balance)) && (
+                    <p className="text-xs text-rose-400 font-medium mt-1.5 flex items-center gap-1.5 animate-in fade-in duration-200">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                      <span>Debe recargar un monto mínimo de Bs. {Number((Math.abs(balance) + 0.1).toFixed(2))} para restablecer sus operaciones.</span>
+                    </p>
+                  )}
+
+                  {balance < 0 && customAmount && !isNaN(parseFloat(customAmount)) && parseFloat(customAmount) > Math.abs(balance) && (
+                    <p className="text-xs text-emerald-400 font-medium mt-1.5 flex items-center gap-1.5 animate-in fade-in duration-200">
+                      <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+                      <span>Saldo posterior estimado: +Bs. {(parseFloat(customAmount) - Math.abs(balance)).toFixed(2)}</span>
+                    </p>
+                  )}
+
+                  <button 
+                    type="submit" 
+                    disabled={!customAmount || isNaN(parseFloat(customAmount)) || parseFloat(customAmount) <= 0 || (balance < 0 && parseFloat(customAmount) <= Math.abs(balance))}
+                    className={`w-full flex justify-center items-center gap-2 py-3 px-4 rounded-xl font-semibold transition-all ${
+                      !customAmount || isNaN(parseFloat(customAmount)) || parseFloat(customAmount) <= 0 || (balance < 0 && parseFloat(customAmount) <= Math.abs(balance))
+                        ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed opacity-60'
+                        : 'btn-primary'
+                    }`}
+                  >
                     <Check className="h-5 w-5" />
                     Continuar
                   </button>

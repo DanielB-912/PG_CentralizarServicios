@@ -10,6 +10,9 @@ import pool from './config/db';
 import { ensureDatabaseSchema } from './config/initDb';
 import { seedPasswords } from './config/seedPasswords';
 
+import jwt from 'jsonwebtoken';
+import { ArchivoController } from './controllers/archivoController';
+
 dotenv.config();
 
 const app = express();
@@ -32,8 +35,21 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Servir archivos estáticos de uploads
-app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+// Middleware para verificar token opcional en solicitudes directas
+const optionalAuth = (req: any, res: any, next: any) => {
+  const authHeader = req.headers['authorization'];
+  const token = (authHeader && authHeader.split(' ')[1]) || (req.query.token as string);
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
+      req.user = decoded;
+    } catch {}
+  }
+  next();
+};
+
+// Servir archivos de uploads con protección específica para cédulas de identidad y documentos sensibles
+app.get('/uploads/:filename', optionalAuth, ArchivoController.servirArchivo);
 
 // Routes
 app.use('/api/auth', authRoutes);

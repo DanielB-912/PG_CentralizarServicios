@@ -8,31 +8,48 @@ export class AiController {
       const userRole = (req as any).user?.rol || req.body.userRole || 'CLIENTE';
       const apiKey = process.env.GEMINI_API_KEY;
 
-      if (!apiKey || apiKey === 'your_gemini_api_key_here') {
-        return res.status(500).json({ error: 'GEMINI_API_KEY no configurada en el servidor.' });
-      }
+      if (apiKey && apiKey !== 'your_gemini_api_key_here') {
+        const ai = new GoogleGenAI({ apiKey });
 
-      const ai = new GoogleGenAI({ apiKey });
+        const MODELOS_CANDIDATOS = [
+          'gemini-3.5-flash',
+          'gemini-3.0-flash',
+          'gemini-3.6-flash',
+          'gemini-2.5-flash',
+          'gemini-2.0-flash',
+          'gemini-1.5-flash',
+          'gemini-1.5-pro'
+        ];
 
-      const MODELOS_CANDIDATOS = [
-        'gemini-3.5-flash',
-        'gemini-3.0-flash',
-        'gemini-3.6-flash',
-        'gemini-2.5-flash',
-        'gemini-2.0-flash',
-        'gemini-1.5-flash',
-        'gemini-1.5-pro'
-      ];
-
-      const systemInstruction = `Eres el Asistente Semántico y de Navegación por Voz de la Plataforma de Servicios Cochabamba.
+        const systemInstruction = `Eres el Asistente Semántico y de Navegación por Voz de la Plataforma de Servicios Cochabamba.
 Debes realizar clasificación semántica de intenciones (Zero-Shot Intent Classification) comprendiendo el sentido global y flexible de la expresión oral del usuario, sin requerir coincidencias exactas de palabras.
 El rol actual del usuario es: "${userRole}".
 
 DIRECTIVAS SEGÚN EL ROL DEL USUARIO:
 
 A) ROL CLIENTE (userRole: "CLIENTE"):
+- ESCENARIO A (FUERA DE ALCANCE):
+  Si el cliente pide un servicio médico, de salud, transporte, o CUALQUIER servicio que no encaje claramente en ninguna de las opciones del CATÁLOGO OFICIAL DE CATEGORÍAS (ej. doctor, dentista, pasear perros, organizar fiestas, comprar comida, delivery, mandados, etc.):
+  * categoria: "NO_DISPONIBLE"
+  * categoriaInferida: "NO_DISPONIBLE"
+  * action: "NO_DISPONIBLE"
+  * intent: "NO_DISPONIBLE"
+  * mensaje: "Actualmente no contamos con la disposición de un técnico en ese rubro, pero buscaremos ampliar nuestro alcance de trabajos en un futuro."
+  * spokenResponse: "Actualmente no contamos con la disposición de un técnico en ese rubro, pero buscaremos ampliar nuestro alcance de trabajos en un futuro."
+  * resumenProblema: null
+
+- ESCENARIO B (AMBIGUO O INCOMPRENSIBLE):
+  Si el texto es incomprensible, no tiene sentido o es demasiado corto sin especificar un problema técnico concreto (ej. "necesito alguna ayuda", "ayuda", "algo falló", "tengo un problema"):
+  * categoria: "AMBIGUO"
+  * categoriaInferida: "AMBIGUO"
+  * action: "AMBIGUO"
+  * intent: "AMBIGUO"
+  * mensaje: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente."
+  * spokenResponse: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente."
+  * resumenProblema: null
+
 - action: "NAVIGATE_NUEVA_SOLICITUD"
-  Aplica para frases sobre: publicar, crear, dictar trabajo, solicitar servicios, pedir ayuda, reparaciones o fallas técnicas en el hogar o negocio (ej. "quiero publicar un trabajo", "se rompió una tubería", "necesito un plomero", "dictar trabajo", "tengo una fuga", "ayuda con una avería").
+  Aplica para frases sobre: publicar, crear, dictar trabajo, solicitar servicios técnicos específicos, reparaciones o fallas técnicas en el hogar o negocio (ej. "quiero publicar un trabajo", "se rompió una tubería", "necesito un plomero", "dictar trabajo", "tengo una fuga", "ayuda con una avería eléctrica").
   Si el usuario describe un problema específico o trabajo a realizar, infiere la "categoriaInferida" (del catálogo oficial) y un "resumenProblema" sintetizado.
 - action: "NAVIGATE_HISTORIAL"
   Aplica para frases directas o indirectas sobre: revisar ofertas, cotizaciones recibidas, mis solicitudes, propuestas o trabajos activos (ej. "quisiera ver si recibí alguna respuesta a mi solicitud", "cómo van mis pedidos", "mis cotizaciones recibidas", "revisar ofertas", "ver presupuestos recibidos", "mis solicitudes activas", "qué me respondieron").
@@ -97,8 +114,10 @@ FORMATO DE RESPUESTA:
 Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
 {
   "action": "ACTION_NAME",
-  "intent": "NAVIGATE | CREAR_SOLICITUD | ORIENTACION | UNKNOWN",
-  "categoriaInferida": "string | null",
+  "intent": "NAVIGATE | CREAR_SOLICITUD | ORIENTACION | UNKNOWN | NO_DISPONIBLE | AMBIGUO",
+  "categoria": "NO_DISPONIBLE | AMBIGUO | string | null",
+  "categoriaInferida": "NO_DISPONIBLE | AMBIGUO | string | null",
+  "mensaje": "string | null",
   "resumenProblema": "string | null",
   "spokenResponse": "Respuesta breve fonética (máximo 2 a 3 oraciones cortas)"
 }`;
@@ -119,7 +138,23 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
           let responseText = response.text || '';
           responseText = responseText.replace(/```json/gi, '').replace(/```/gi, '').trim();
           const data = JSON.parse(responseText);
-          console.log(`[AI Controller] Inferencia exitosa con ${modelo}:`, data.action);
+
+          // Normalización estricta de respuestas para Escenario A y B
+          if (data.categoria === 'NO_DISPONIBLE' || data.categoriaInferida === 'NO_DISPONIBLE' || data.action === 'NO_DISPONIBLE') {
+            data.categoria = "NO_DISPONIBLE";
+            data.categoriaInferida = "NO_DISPONIBLE";
+            data.mensaje = "Actualmente no contamos con la disposición de un técnico en ese rubro, pero buscaremos ampliar nuestro alcance de trabajos en un futuro.";
+            data.spokenResponse = data.mensaje;
+            data.resumenProblema = null;
+          } else if (data.categoria === 'AMBIGUO' || data.categoriaInferida === 'AMBIGUO' || data.action === 'AMBIGUO') {
+            data.categoria = "AMBIGUO";
+            data.categoriaInferida = "AMBIGUO";
+            data.mensaje = "Por favor, repita o brinde más detalles de su problema, no se entendió claramente.";
+            data.spokenResponse = data.mensaje;
+            data.resumenProblema = null;
+          }
+
+          console.log(`[AI Controller] Inferencia exitosa con ${modelo}:`, data.action || data.categoria);
           return res.status(200).json(data);
         } catch (err: any) {
           console.warn(`[AI Controller] Fallo con ${modelo} (${err.status || err.message}). Probando siguiente...`);
@@ -127,11 +162,42 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
         }
       }
 
-      console.error("[AI Controller] Todos los modelos fallaron:", lastError);
+      if (lastError) {
+        console.warn("[AI Controller] Modelos Gemini fallaron o no respondieron:", lastError.message);
+      }
+    } else {
+      console.warn("[AI Controller] GEMINI_API_KEY no configurada o por defecto. Utilizando motor semántico local.");
+    }
       
       // Fallback semántico local robusto (Fail-Safe)
       if (prompt) {
         const p = prompt.toLowerCase();
+
+        // Escenario A en fallback: Fuera de alcance
+        if (p.match(/perro|mascota|pasear|fiesta|evento|comida|comprar|almuerzo|cena|delivery|mandado|cuidar niñ/)) {
+          return res.json({
+            action: "NO_DISPONIBLE",
+            intent: "NO_DISPONIBLE",
+            categoria: "NO_DISPONIBLE",
+            categoriaInferida: "NO_DISPONIBLE",
+            mensaje: "Actualmente no contamos con la disposición de un técnico en ese rubro, pero buscaremos ampliar nuestro alcance de trabajos en un futuro.",
+            resumenProblema: null,
+            spokenResponse: "Actualmente no contamos con la disposición de un técnico en ese rubro, pero buscaremos ampliar nuestro alcance de trabajos en un futuro."
+          });
+        }
+
+        // Escenario B en fallback: Ambiguo o demasiado corto
+        if (p.length < 10 || p.match(/^(necesito alguna ayuda|ayuda|tengo un problema|algo pas[oó]|auxilio|por favor)$/)) {
+          return res.json({
+            action: "AMBIGUO",
+            intent: "AMBIGUO",
+            categoria: "AMBIGUO",
+            categoriaInferida: "AMBIGUO",
+            mensaje: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente.",
+            resumenProblema: null,
+            spokenResponse: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente."
+          });
+        }
 
         // 1. Desorientación / Orientación general
         if (p.match(/no s[eé]|c[oó]mo empiezo|perdido|ayuda|hola|qu[eé] hago|opciones/)) {

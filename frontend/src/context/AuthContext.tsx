@@ -30,6 +30,7 @@ interface AuthContextType {
   login: (token: string, user: User) => void;
   logout: () => void;
   updateUser: (partialUser: Partial<User>) => void;
+  refreshUser: () => Promise<void>;
   isAuthenticated: boolean;
 }
 
@@ -75,8 +76,37 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     });
   };
 
+  const refreshUser = async () => {
+    const currentToken = token || localStorage.getItem('token');
+    if (!currentToken) return;
+    try {
+      const storedUser = localStorage.getItem('user');
+      const currentUser = storedUser ? JSON.parse(storedUser) : user;
+      if (currentUser?.rol === 'PRESTADOR_TECNICO') {
+        const [saldoRes, prestadorRes] = await Promise.all([
+          axios.get('/api/monedero/saldo', { headers: { Authorization: `Bearer ${currentToken}` } }).catch(() => null),
+          axios.get('/api/prestadores/me', { headers: { Authorization: `Bearer ${currentToken}` } }).catch(() => null)
+        ]);
+        const newSaldo = saldoRes?.data?.saldo !== undefined ? Number(saldoRes.data.saldo) : currentUser?.prestador?.saldo;
+        const prestadorData = prestadorRes?.data || {};
+        const updated = {
+          ...currentUser,
+          prestador: {
+            ...currentUser?.prestador,
+            ...prestadorData,
+            saldo: newSaldo
+          }
+        };
+        setUser(updated);
+        localStorage.setItem('user', JSON.stringify(updated));
+      }
+    } catch (e) {
+      console.error('Error al refrescar usuario:', e);
+    }
+  };
+
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, updateUser, isAuthenticated: !!token }}>
+    <AuthContext.Provider value={{ user, token, login, logout, updateUser, refreshUser, isAuthenticated: !!token }}>
       {children}
     </AuthContext.Provider>
   );

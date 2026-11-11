@@ -328,7 +328,27 @@ export const DashboardCliente = () => {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.data) {
-        const { categoriaInferida, resumenProblema } = res.data;
+        const { categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
+        const msg = mensaje || spokenResponse;
+
+        // Escenario A (NO_DISPONIBLE) o Escenario B (AMBIGUO)
+        if (categoria === 'NO_DISPONIBLE' || categoriaInferida === 'NO_DISPONIBLE' || categoria === 'AMBIGUO' || categoriaInferida === 'AMBIGUO') {
+          // 1. No intentar llenar los campos del formulario
+          // 2. Reproducir el mensaje recibido usando síntesis de voz nativa
+          if (msg && 'speechSynthesis' in window) {
+            try {
+              window.speechSynthesis.cancel();
+              const utterance = new SpeechSynthesisUtterance(msg);
+              utterance.lang = 'es-BO';
+              window.speechSynthesis.speak(utterance);
+            } catch (err) {
+              console.warn('SpeechSynthesis error:', err);
+            }
+          }
+          // 3. Mostrar el mensaje en la interfaz
+          toast.error(msg || 'No se pudo clasificar su solicitud. Intente de nuevo con más detalles.', { duration: 6000 });
+          return;
+        }
 
         // Abrir modal si no está abierto
         setShowNewRequestForm('expanded');
@@ -1211,6 +1231,9 @@ export const DashboardCliente = () => {
             <GlobalVoiceAssistant 
               role="CLIENTE" 
               onCommand={(action, payload) => {
+                if (action === 'NO_DISPONIBLE' || action === 'AMBIGUO' || payload?.categoriaInferida === 'NO_DISPONIBLE' || payload?.categoriaInferida === 'AMBIGUO') {
+                  return;
+                }
                 if (action === 'OPEN_SOLICITUD_MODAL' || action === 'NAVIGATE_NUEVA_SOLICITUD') {
                   setActiveTab('mapa');
                   setShowNewRequestForm('expanded');

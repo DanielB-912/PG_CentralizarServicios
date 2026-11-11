@@ -23,7 +23,10 @@ export class VinculacionController {
         cliente_apellidos: result.cliente_apellidos,
         latitud: result.latitud,
         longitud: result.longitud,
-        direccion: result.direccion
+        direccion: result.direccion,
+        nuevo_saldo: result.nuevo_saldo,
+        saldo: result.nuevo_saldo,
+        comision_aplicada: result.comision_aplicada
       });
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -34,14 +37,17 @@ export class VinculacionController {
     try {
       const { id_usuario } = (req as any).user;
       const { monto } = req.body;
+      if (!monto || isNaN(Number(monto)) || Number(monto) <= 0) {
+        return res.status(400).json({ error: 'Monto inválido para recarga.' });
+      }
       
       const prestador = await PrestadorModel.findByUserId(id_usuario);
       if (!prestador) {
         return res.status(403).json({ error: 'Prestador no encontrado.' });
       }
 
-      await VinculacionService.recargarSaldo(prestador.id_prestador!, monto);
-      res.json({ message: 'Saldo recargado exitosamente.' });
+      const result = await VinculacionService.recargarSaldo(prestador.id_prestador!, Number(monto));
+      res.json({ message: 'Saldo recargado exitosamente.', nuevo_saldo: result.saldo_posterior, saldo: result.saldo_posterior });
     } catch (error: any) {
       res.status(400).json({ error: error.message });
     }

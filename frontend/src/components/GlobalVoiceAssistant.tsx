@@ -48,13 +48,21 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
         headers: { Authorization: `Bearer ${token}` }
       });
       
-      const { action, categoriaInferida, resumenProblema, spokenResponse } = res.data;
+      const { action, categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
+      const textToSpeak = mensaje || spokenResponse;
       
-      if (spokenResponse) {
-        setVoiceToastMessage(spokenResponse);
+      const isUnserviceable = categoria === 'NO_DISPONIBLE' || categoriaInferida === 'NO_DISPONIBLE' || action === 'NO_DISPONIBLE';
+      const isAmbiguous = categoria === 'AMBIGUO' || categoriaInferida === 'AMBIGUO' || action === 'AMBIGUO';
+
+      if (isUnserviceable || isAmbiguous) {
+        toast.error(textToSpeak || (isUnserviceable ? 'Rubro no disponible actualmente.' : 'Por favor detalle su solicitud.'), { duration: 6000 });
+      }
+
+      if (textToSpeak) {
+        setVoiceToastMessage(textToSpeak);
         try {
           window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(spokenResponse);
+          const utterance = new SpeechSynthesisUtterance(textToSpeak);
           utterance.lang = 'es-BO';
 
           const finishSpeech = () => {
@@ -78,7 +86,9 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
         updateState('inactivo');
       }
       
-      onCommand(action, { categoriaInferida, resumenProblema });
+      if (!isUnserviceable && !isAmbiguous) {
+        onCommand(action, { categoriaInferida, resumenProblema });
+      }
     } catch (error) {
       toast.error('Error procesando el comando de voz con IA.');
       console.error(error);

@@ -27,7 +27,7 @@ El sistema ha superado la fase de estabilización arquitectónica, integrando ah
 5. **Auditoría de Credenciales y Perfiles**:
    - Catálogo estandarizado de Profesiones dividido en "Oficios Técnicos" y "Servicios Profesionales e Ingenierías" sin ramas de salud.
    - El Administrador puede reclasificar y enmendar el tipo de documento subido por el técnico antes de validar o rechazar. (Se modificó la base de datos a `VARCHAR(50)` para soportar nuevas clasificaciones como `CURRICULUM` y evitar errores de truncado de ENUM).
-   - Privacidad Documental Estricta: Los documentos sensibles (Cédulas de Identidad) se bloquean al público con el candado "🛡️ Identidad Oficial Verificada", mientras que respaldos públicos (Títulos, CV) se mantienen accesibles al cliente.
+   - Privacidad Documental Estricta: Los documentos sensibles (Cédulas de Identidad) se bloquean al público con el candado "🛡️ Cédula validada por la administración", mientras que respaldos públicos (Títulos, CV) se mantienen accesibles al cliente.
 
 6. **Perfil Técnico y Gestión de Mis Reseñas**:
    - Pestaña exclusiva de "Mis Reseñas" que compila todos los comentarios obtenidos con etiquetas del tipo de servicio prestado y el comentario real del cliente, consultado dinámicamente en `CalificacionModel`.

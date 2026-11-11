@@ -191,8 +191,8 @@ export const TecnicoPublicProfileModal: React.FC<TecnicoPublicProfileModalProps>
                             </div>
                             {isPrivate ? (
                               <div className="bg-emerald-900/20 border border-emerald-500/30 p-3 rounded-lg text-sm text-emerald-200 mt-1">
-                                <span className="font-bold block mb-1">🛡️ Identidad Oficial Verificada</span> 
-                                Cédula validada por la administración (oculta por privacidad).
+                                <span className="font-bold block mb-1">🛡️ Cédula validada por la administración</span> 
+                                Documento revisado visualmente por la administración (oculto por privacidad).
                               </div>
                             ) : (
                               <a 

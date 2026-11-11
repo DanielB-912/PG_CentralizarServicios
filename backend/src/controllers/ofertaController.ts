@@ -17,6 +17,13 @@ export class OfertaController {
         return res.status(403).json({ error: 'Solo los prestadores pueden hacer ofertas.' });
       }
 
+      const saldoActual = Number(prestador.saldo ?? 0);
+      if (saldoActual <= -50) {
+        return res.status(403).json({ 
+          error: "Límite operativo alcanzado (Bs. -50.00). Debe recargar su monedero hasta tener saldo positivo (> 0) para enviar nuevas ofertas." 
+        });
+      }
+
       const id = await OfertaModel.create({
         id_solicitud,
         id_prestador: prestador.id_prestador!,
@@ -59,10 +66,18 @@ export class OfertaController {
   static async recotizar(req: Request, res: Response) {
     try {
       const { id } = req.params;
+      const { id_usuario } = (req as any).user;
       const { monto_ofertado, mensaje_propuesta } = req.body;
       
       if (!monto_ofertado || isNaN(monto_ofertado) || Number(monto_ofertado) <= 0) {
         return res.status(400).json({ error: "El monto ofertado debe ser un valor numérico válido mayor a 0 Bs." });
+      }
+
+      const prestador = await PrestadorModel.findByUserId(id_usuario);
+      if (prestador && Number(prestador.saldo ?? 0) <= -50) {
+        return res.status(403).json({ 
+          error: "Límite operativo alcanzado (Bs. -50.00). Debe recargar su monedero hasta tener saldo positivo (> 0) para enviar nuevas ofertas." 
+        });
       }
 
       const pool = require('../config/db').default;

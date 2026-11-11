@@ -78,6 +78,48 @@ export const DashboardAdmin = () => {
   // Estado para Credenciales
   const [credenciales, setCredenciales] = useState<Credencial[]>([]);
   const [documentViewer, setDocumentViewer] = useState<{ isOpen: boolean; url: string; type: string }>({ isOpen: false, url: '', type: '' });
+  const [loadingDoc, setLoadingDoc] = useState(false);
+  const [docBlobUrl, setDocBlobUrl] = useState<string | null>(null);
+
+  const handleOpenDocumentViewer = async (docUrl: string) => {
+    const isPdf = docUrl.toLowerCase().endsWith('.pdf');
+    const type = isPdf ? 'pdf' : 'image';
+    setDocumentViewer({ isOpen: true, url: '', type });
+    setLoadingDoc(true);
+
+    try {
+      const filename = docUrl.split('/').pop();
+      const targetUrl = filename ? `/api/archivos/uploads/${filename}` : docUrl;
+
+      const response = await fetch(targetUrl, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error(`Error ${response.status}: no se pudo cargar el documento.`);
+      }
+
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      setDocBlobUrl(blobUrl);
+      setDocumentViewer({ isOpen: true, url: blobUrl, type });
+    } catch (err: any) {
+      console.error('Error al obtener documento seguro:', err);
+      toast.error('No se pudo cargar el documento sensible: ' + (err.message || 'Error de acceso'));
+    } finally {
+      setLoadingDoc(false);
+    }
+  };
+
+  const handleCloseDocumentViewer = () => {
+    if (docBlobUrl) {
+      URL.revokeObjectURL(docBlobUrl);
+      setDocBlobUrl(null);
+    }
+    setDocumentViewer({ isOpen: false, url: '', type: '' });
+  };
 
   // Estado para Crear Usuario
   const [showModal, setShowModal] = useState(false);
@@ -717,7 +759,7 @@ export const DashboardAdmin = () => {
                   </select>
                   
                   <button 
-                    onClick={() => setDocumentViewer({ isOpen: true, url: cred.documento_url.startsWith('http') ? cred.documento_url : cred.documento_url, type: cred.documento_url.endsWith('.pdf') ? 'pdf' : 'image' })}
+                    onClick={() => handleOpenDocumentViewer(cred.documento_url)}
                     className="flex items-center justify-center gap-2 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl mb-4 transition-colors text-sm font-medium border border-slate-600/50"
                   >
                     <Eye className="h-4 w-4" /> Visualizar Documento
@@ -1167,26 +1209,37 @@ export const DashboardAdmin = () => {
           <div className="bg-surface border border-slate-700 rounded-2xl w-full max-w-4xl h-[80vh] flex flex-col shadow-2xl relative animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between p-4 border-b border-slate-700">
               <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <FileText className="h-5 w-5 text-primary" /> Visor de Documento
+                <FileText className="h-5 w-5 text-primary" /> Visor de Documento Seguro
               </h2>
-              <button onClick={() => setDocumentViewer({ isOpen: false, url: '', type: '' })} className="text-textSecondary hover:text-white transition-colors bg-slate-800 p-2 rounded-lg">
+              <button onClick={handleCloseDocumentViewer} className="text-textSecondary hover:text-white transition-colors bg-slate-800 p-2 rounded-lg">
                 <X className="h-5 w-5" />
               </button>
             </div>
             
             <div className="flex-1 p-4 bg-slate-900/50 flex items-center justify-center overflow-auto">
-              {documentViewer.type === 'pdf' ? (
-                <iframe 
-                  src={documentViewer.url} 
-                  className="w-full h-full rounded-xl border border-slate-700"
-                  title="Visor PDF"
-                />
+              {loadingDoc ? (
+                <div className="flex flex-col items-center justify-center gap-3 text-slate-400">
+                  <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
+                  <p className="text-sm">Descargando documento seguro con credenciales de administrador...</p>
+                </div>
+              ) : documentViewer.url ? (
+                documentViewer.type === 'pdf' ? (
+                  <iframe 
+                    src={documentViewer.url} 
+                    className="w-full h-full rounded-xl border border-slate-700"
+                    title="Visor PDF"
+                  />
+                ) : (
+                  <img 
+                    src={documentViewer.url} 
+                    alt="Documento Credencial" 
+                    className="max-w-full max-h-full rounded-xl object-contain shadow-lg"
+                  />
+                )
               ) : (
-                <img 
-                  src={documentViewer.url} 
-                  alt="Documento Credencial" 
-                  className="max-w-full max-h-full rounded-xl object-contain shadow-lg"
-                />
+                <div className="text-center text-slate-400 p-6">
+                  <p>No se pudo cargar la vista previa del documento.</p>
+                </div>
               )}
             </div>
           </div>

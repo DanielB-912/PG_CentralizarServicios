@@ -65,8 +65,12 @@ import { AiController } from '../controllers/aiController';
 router.post('/ai/intent', authenticateToken, AiController.handleIntent);
 
 import { ReportesController } from '../controllers/reportesController';
+import { ArchivoController } from '../controllers/archivoController';
 router.get('/admin/reportes', authenticateToken, requireRole(['ADMINISTRADOR']), ReportesController.getDashboardMetrics);
 router.get('/admin/configuracion/comision', authenticateToken, requireRole(['ADMINISTRADOR']), ConfiguracionController.getComision);
 router.put('/admin/configuracion/comision', authenticateToken, requireRole(['ADMINISTRADOR']), ConfiguracionController.updateComision);
+
+// Endpoint protegido para servir archivos de uploads (Cédulas y documentos sensibles)
+router.get('/archivos/uploads/:filename', authenticateToken, ArchivoController.servirArchivo);
 
 export default router;
