@@ -1,9 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { X, Star, CheckCircle, FileText, MapPin } from 'lucide-react';
 import axios from 'axios';
-import { MapContainer, TileLayer, Marker, Circle } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
+import { AuthContext } from '../context/AuthContext';
+
+const ModalMapUpdater = () => {
+  const map = useMap();
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      map.invalidateSize();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [map]);
+  return null;
+};
 
 import icon from 'leaflet/dist/images/marker-icon.png';
 import iconShadow from 'leaflet/dist/images/marker-shadow.png';
@@ -23,39 +35,60 @@ interface TecnicoPublicProfileModalProps {
 }
 
 export const TecnicoPublicProfileModal: React.FC<TecnicoPublicProfileModalProps> = ({ id_prestador, isOpen, onClose, token }) => {
+  const { token: contextToken } = useContext(AuthContext);
+  const activeToken = token || contextToken || sessionStorage.getItem('token');
   const [profile, setProfile] = useState<any>(null);
   const [reviews, setReviews] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (isOpen && id_prestador) {
+    if (isOpen && id_prestador && activeToken) {
+      let cancelled = false;
       setLoading(true);
+      setError('');
       Promise.all([
         axios.get(`/api/prestadores/${id_prestador}`, {
-          headers: { Authorization: `Bearer ${token}` }
+          headers: { Authorization: `Bearer ${activeToken}` }
         }),
         axios.get(`/api/prestadores/${id_prestador}/resenas`, {
-          headers: { Authorization: `Bearer ${token}` }
+          headers: { Authorization: `Bearer ${activeToken}` }
         })
       ])
       .then(([resProfile, resReviews]) => {
-        setProfile(resProfile.data);
-        setReviews(resReviews.data);
+        if (cancelled) return;
+        let parsedDocs = resProfile.data?.documentos;
+        if (typeof parsedDocs === 'string') {
+          try {
+            parsedDocs = JSON.parse(parsedDocs);
+          } catch {
+            parsedDocs = [];
+          }
+        }
+        setProfile({
+          ...resProfile.data,
+          documentos: Array.isArray(parsedDocs) ? parsedDocs.filter(Boolean) : []
+        });
+        setReviews(Array.isArray(resReviews.data) ? resReviews.data : []);
         setError('');
       })
       .catch(err => {
+        if (cancelled) return;
         console.error(err);
         setError('Error al cargar el perfil del prestador.');
       })
       .finally(() => {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       });
-    } else {
+      return () => {
+        cancelled = true;
+      };
+    } else if (!isOpen) {
       setProfile(null);
       setReviews([]);
+      setError('');
     }
-  }, [isOpen, id_prestador, token]);
+  }, [isOpen, id_prestador, activeToken]);
 
   if (!isOpen) return null;
 
@@ -214,23 +247,24 @@ export const TecnicoPublicProfileModal: React.FC<TecnicoPublicProfileModalProps>
 
               {/* Área de Alcance Geográfico */}
               <div className="mt-6">
-                {profile.lat_cobertura && profile.lng_cobertura ? (
+                {profile.lat_cobertura && profile.lng_cobertura && !isNaN(Number(profile.lat_cobertura)) && !isNaN(Number(profile.lng_cobertura)) && Number(profile.lat_cobertura) !== 0 && Number(profile.lng_cobertura) !== 0 ? (
                   <div className="bg-slate-800/30 rounded-xl border border-slate-700/50 p-4">
                     <h4 className="text-lg font-bold text-white mb-3 flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" /> Área de Alcance Geográfico</h4>
                     <div className="h-48 w-full rounded-xl overflow-hidden border border-slate-700 relative z-0">
                       <MapContainer 
-                        center={[profile.lat_cobertura, profile.lng_cobertura]} 
+                        center={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} 
                         zoom={13} 
                         style={{ height: "100%", width: "100%" }}
                       >
+                        <ModalMapUpdater />
                         <TileLayer
                           attribution='&copy; OpenStreetMap'
                           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                         />
-                        <Marker position={[profile.lat_cobertura, profile.lng_cobertura]} />
+                        <Marker position={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} />
                         <Circle 
-                          center={[profile.lat_cobertura, profile.lng_cobertura]} 
-                          radius={profile.radio_cobertura || 3000} 
+                          center={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} 
+                          radius={Number(profile.radio_cobertura) || 3000} 
                           pathOptions={{ color: '#10b981', fillColor: '#10b981', fillOpacity: 0.2 }} 
                         />
                       </MapContainer>

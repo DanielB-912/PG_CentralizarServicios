@@ -1,6 +1,6 @@
-import { useState, useContext, useEffect, useRef } from 'react';
+import { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import { AuthContext } from '../context/AuthContext';
-import { LogOut, Search, MapPin, Map as MapIcon, History, Star, X, Loader2, Send, CheckCircle, UserCircle, Mic, Check, Users } from 'lucide-react';
+import { LogOut, Search, MapPin, Map as MapIcon, History, Star, X, Loader2, Send, CheckCircle, UserCircle, Mic, Check, Users, RefreshCw } from 'lucide-react';
 import { ProfileModal } from '../components/ProfileModal';
 import { TecnicoPublicProfileModal } from '../components/TecnicoPublicProfileModal';
 import { GlobalVoiceAssistant } from '../components/GlobalVoiceAssistant';
@@ -22,6 +22,23 @@ let DefaultIcon = L.icon({
 });
 L.Marker.prototype.options.icon = DefaultIcon;
 
+const inferMacrodistritoFromAddress = (address: any): string => {
+  const locationStr = JSON.stringify(address || {}).toLowerCase();
+  if (locationStr.includes('cala cala') || locationStr.includes('querú querú') || locationStr.includes('aranjuez')) return 'Cala Cala';
+  if (locationStr.includes('sud') || locationStr.includes('jaihuayco') || locationStr.includes('valle hermoso') || locationStr.includes('alalay')) return 'Sud';
+  if (locationStr.includes('sacaba') || locationStr.includes('huayllani') || locationStr.includes('quintanilla')) return 'Sacaba';
+  if (locationStr.includes('quillacollo') || locationStr.includes('colcapirhua') || locationStr.includes('tiquipaya')) return 'Quillacollo';
+  return 'Centro';
+};
+
+const isMobileVoiceDevice = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const isNarrow = window.innerWidth < 640;
+  const isCoarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const isMobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  return isNarrow || isCoarsePointer || isMobileUA;
+};
+
 // Componente para manejar clics en el mapa
 const LocationSelector = ({ position, setPosition, setRequestForm, setMacrodistrito }: any) => {
   const markerRef = useRef<any>(null);
@@ -32,13 +49,7 @@ const LocationSelector = ({ position, setPosition, setRequestForm, setMacrodistr
       .then(data => {
         const street = data.address?.road || data.address?.pedestrian || data.address?.suburb || data.address?.neighbourhood || data.display_name?.split(',')[0] || 'Ubicación seleccionada';
         setRequestForm((prev: any) => ({ ...prev, direccion: street }));
-        
-        const locationStr = JSON.stringify(data.address || {}).toLowerCase();
-        if (locationStr.includes('cala cala') || locationStr.includes('querú querú') || locationStr.includes('aranjuez')) setMacrodistrito('Cala Cala');
-        else if (locationStr.includes('sud') || locationStr.includes('jaihuayco') || locationStr.includes('valle hermoso') || locationStr.includes('alalay')) setMacrodistrito('Sud');
-        else if (locationStr.includes('sacaba') || locationStr.includes('huayllani') || locationStr.includes('quintanilla')) setMacrodistrito('Sacaba');
-        else if (locationStr.includes('quillacollo') || locationStr.includes('colcapirhua') || locationStr.includes('tiquipaya')) setMacrodistrito('Quillacollo');
-        else setMacrodistrito('Centro');
+        setMacrodistrito(inferMacrodistritoFromAddress(data.address));
       })
       .catch(err => console.error("Error geocodificando:", err));
   };
@@ -72,9 +83,11 @@ const LocationSelector = ({ position, setPosition, setRequestForm, setMacrodistr
 };
 
 export const DashboardCliente = () => {
-  const { user, logout } = useContext(AuthContext);
+  const { user, token, logout } = useContext(AuthContext);
+  const activeToken = token || sessionStorage.getItem('token');
   
   const [activeTab, setActiveTab] = useState<'mapa' | 'historial' | 'directorio'>('mapa');
+  const [isRefreshing, setIsRefreshing] = useState(false);
   
   // Perfil global
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -108,87 +121,185 @@ export const DashboardCliente = () => {
   const [ratingModal, setRatingModal] = useState<{ isOpen: boolean; idVinculacion: number | null; prestadorName: string }>({ isOpen: false, idVinculacion: null, prestadorName: '' });
   const [ratingForm, setRatingForm] = useState({ score: 5, comment: '' });
 
-  useEffect(() => {
-    fetchMisSolicitudes();
-  }, []);
+  const activeTabRef = useRef(activeTab);
+  const viewingOfertasForRef = useRef(viewingOfertasFor);
+  const macrodistritoRef = useRef(macrodistrito);
+  const selectedCategoryRef = useRef(selectedCategory);
+  const selectedPositionRef = useRef(selectedPosition);
+  const prevTotalPendingRef = useRef<number>(0);
 
-  useEffect(() => {
-    if (activeTab === 'historial') {
-      fetchMisSolicitudes();
-    } else if (activeTab === 'directorio') {
-      fetchVerificados();
-    }
-  }, [activeTab]);
+  useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
+  useEffect(() => { viewingOfertasForRef.current = viewingOfertasFor; }, [viewingOfertasFor]);
+  useEffect(() => { macrodistritoRef.current = macrodistrito; }, [macrodistrito]);
+  useEffect(() => { selectedCategoryRef.current = selectedCategory; }, [selectedCategory]);
+  useEffect(() => { selectedPositionRef.current = selectedPosition; }, [selectedPosition]);
 
-  useEffect(() => {
-    if (activeTab === 'mapa' && macrodistrito) {
-      fetchCercanos();
-    }
-  }, [activeTab, macrodistrito, selectedCategory]);
-
-  const fetchCercanos = async () => {
+  const fetchCercanos = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
-      const token = localStorage.getItem('token');
-      const query = new URLSearchParams({ macrodistrito });
-      if (selectedCategory) query.append('especialidad', selectedCategory);
+      const query = new URLSearchParams({ macrodistrito: macrodistritoRef.current });
+      if (selectedCategoryRef.current) query.append('especialidad', selectedCategoryRef.current);
+      if (selectedPositionRef.current) {
+        query.append('lat', String(selectedPositionRef.current.lat));
+        query.append('lng', String(selectedPositionRef.current.lng));
+      }
       
       const res = await axios.get(`/api/prestadores/cercanos?${query.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       setCercanos(res.data);
     } catch (err) {
-      console.error("Error fetching cercanos", err);
+      if (!silent) console.error("Error fetching cercanos", err);
     }
-  };
+  }, [token]);
 
-  const fetchVerificados = async () => {
+  const fetchVerificados = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
-      const token = localStorage.getItem('token');
       const res = await axios.get('/api/prestadores/verificados', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       setVerificados(res.data);
     } catch (err) {
-      console.error("Error fetching verificados", err);
+      if (!silent) console.error("Error fetching verificados", err);
     }
-  };
+  }, [token]);
 
-  const fetchMisSolicitudes = async () => {
+  const fetchMisSolicitudes = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
-      const token = localStorage.getItem('token');
       const res = await axios.get('/api/solicitudes/me', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
-      setMisSolicitudes(res.data);
-    } catch (err) {
-      console.error("Error fetching solicitudes", err);
-    }
-  };
+      const solicitudes = Array.isArray(res.data) ? res.data : [];
+      setMisSolicitudes(solicitudes);
 
-  const fetchOfertas = async (id_solicitud: number) => {
+      const newTotalPending = solicitudes.reduce((acc: number, sol: any) => {
+        const pending = Number(sol.ofertas_pendientes) || 0;
+        const isVinculada = sol.estado_solicitud === 'VINCULADA' ? 1 : 0;
+        return acc + pending + isVinculada;
+      }, 0);
+      if (newTotalPending > prevTotalPendingRef.current) {
+        setBadgeDismissed(false);
+      }
+      prevTotalPendingRef.current = newTotalPending;
+
+      const openSolId = viewingOfertasForRef.current;
+      if (openSolId !== null) {
+        const matched = solicitudes.find((s: any) => s.id_solicitud === openSolId);
+        if (matched && matched.estado_solicitud !== 'PENDIENTE' && matched.estado_solicitud !== 'OFERTADA') {
+          setViewingOfertasFor(null);
+        }
+      }
+    } catch (err) {
+      if (!silent) console.error("Error fetching solicitudes", err);
+    }
+  }, [token]);
+
+  const fetchOfertas = useCallback(async (id_solicitud: number, silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
-      const token = localStorage.getItem('token');
       const res = await axios.get(`/api/ofertas/${id_solicitud}`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       setOfertasActuales(res.data);
-      setViewingOfertasFor(id_solicitud);
-      setBadgeDismissed(true);
+      if (!silent) {
+        setViewingOfertasFor(id_solicitud);
+        setBadgeDismissed(true);
+      }
     } catch (err) {
-      console.error("Error fetching ofertas", err);
+      if (!silent) console.error("Error fetching ofertas", err);
+    }
+  }, [token]);
+
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      const tasks: Promise<any>[] = [fetchMisSolicitudes(false)];
+      if (viewingOfertasForRef.current !== null) {
+        tasks.push(fetchOfertas(viewingOfertasForRef.current, true));
+      }
+      if (activeTabRef.current === 'directorio') {
+        tasks.push(fetchVerificados(false));
+      } else if (activeTabRef.current === 'mapa' && macrodistritoRef.current) {
+        tasks.push(fetchCercanos(false));
+      }
+      await Promise.all(tasks);
+    } finally {
+      setIsRefreshing(false);
     }
   };
+
+  useEffect(() => {
+    if (!activeToken) return;
+    fetchMisSolicitudes(true);
+  }, [activeToken, fetchMisSolicitudes]);
+
+  useEffect(() => {
+    if (!activeToken) return;
+    if (activeTab === 'historial') {
+      fetchMisSolicitudes(true);
+    } else if (activeTab === 'directorio') {
+      fetchVerificados(true);
+    }
+  }, [activeTab, activeToken, fetchMisSolicitudes, fetchVerificados]);
+
+  useEffect(() => {
+    if (!activeToken) return;
+    if (activeTab === 'mapa' && macrodistrito) {
+      fetchCercanos(true);
+    }
+  }, [activeTab, macrodistrito, selectedCategory, selectedPosition, activeToken, fetchCercanos]);
+
+  // Refresco automático silencioso (polling + foco de ventana)
+  useEffect(() => {
+    if (!activeToken) return;
+
+    const runSilentSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      fetchMisSolicitudes(true);
+      if (viewingOfertasForRef.current !== null) {
+        fetchOfertas(viewingOfertasForRef.current, true);
+      }
+      if (activeTabRef.current === 'directorio') {
+        fetchVerificados(true);
+      } else if (activeTabRef.current === 'mapa' && macrodistritoRef.current) {
+        fetchCercanos(true);
+      }
+    };
+
+    const intervalId = setInterval(runSilentSync, 4000);
+    const handleFocus = () => runSilentSync();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runSilentSync();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [activeToken, fetchMisSolicitudes, fetchOfertas, fetchVerificados, fetchCercanos]);
 
   const handleAceptarOferta = async (id_solicitud: number, id_prestador: number, monto_ofertado: number, id_oferta?: number) => {
     try {
-      const token = localStorage.getItem('token');
+      const authToken = token || sessionStorage.getItem('token');
       const res = await axios.post('/api/vinculaciones/aceptar', {
         id_solicitud,
         id_prestador,
         monto_ofertado,
         id_oferta
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       toast.success(`¡Oferta aceptada con éxito! Teléfono del técnico: +591 ${res.data.telefono_prestador}. Recuerda calificar el servicio al concluir el trabajo.`, { duration: 6000 });
       setViewingOfertasFor(null);
@@ -202,7 +313,7 @@ export const DashboardCliente = () => {
         } : sol
       ));
       // Background fetch to ensure consistency
-      fetchMisSolicitudes();
+      fetchMisSolicitudes(true);
     } catch (err: any) {
       console.error(err);
       toast.error(err.response?.data?.error || 'Error al aceptar la oferta');
@@ -215,12 +326,12 @@ export const DashboardCliente = () => {
       return;
     }
     try {
-      const token = localStorage.getItem('token');
+      const authToken = token || sessionStorage.getItem('token');
       await axios.put(`/api/ofertas/${id_oferta}/contraoferta`, {
         monto_ofertado: contraofertaForm.monto,
         mensaje_propuesta: contraofertaForm.mensaje
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       toast.success('¡Contraoferta enviada con éxito!');
       setContraofertaForm({ ofertaId: null, monto: '', mensaje: '' });
@@ -235,13 +346,13 @@ export const DashboardCliente = () => {
     e.preventDefault();
     if (!ratingModal.idVinculacion) return;
     try {
-      const token = localStorage.getItem('token');
+      const authToken = token || sessionStorage.getItem('token');
       await axios.post('/api/calificaciones', {
         id_vinculacion: ratingModal.idVinculacion,
         puntuacion: ratingForm.score,
         comentario: ratingForm.comment
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       toast.success('¡Gracias por tu calificación!');
       setMisSolicitudes(prev => prev.map(sol => {
@@ -252,7 +363,7 @@ export const DashboardCliente = () => {
       }));
       setRatingModal({ isOpen: false, idVinculacion: null, prestadorName: '' });
       setRatingForm({ score: 5, comment: '' });
-      fetchMisSolicitudes();
+      fetchMisSolicitudes(true);
     } catch (err: any) {
       console.error(err);
       toast.error(err.response?.data?.error || 'Error al enviar calificación');
@@ -287,6 +398,9 @@ export const DashboardCliente = () => {
             if (calle) {
               setRequestForm(prev => ({ ...prev, direccion: calle }));
             }
+            if (data.address) {
+              setMacrodistrito(inferMacrodistritoFromAddress(data.address));
+            }
           })
           .catch(err => console.error("Error geocodificando GPS:", err));
       },
@@ -307,9 +421,15 @@ export const DashboardCliente = () => {
   const [dictadoState, setDictadoState] = useState<'inactivo' | 'escuchando' | 'analizando'>('inactivo');
   const dictadoStateRef = useRef<'inactivo' | 'escuchando' | 'analizando'>('inactivo');
   const transcriptDictadoRef = useRef<string>('');
+  const latestDescripcionRef = useRef<string>('');
+  const manualStopDictadoRef = useRef<boolean>(false);
   const recognitionRef = useRef<any>(null);
   const analyzeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    latestDescripcionRef.current = requestForm.descripcion;
+  }, [requestForm.descripcion]);
 
   const updateDictadoState = (s: 'inactivo' | 'escuchando' | 'analizando') => {
     dictadoStateRef.current = s;
@@ -323,9 +443,9 @@ export const DashboardCliente = () => {
     }
     updateDictadoState('analizando');
     try {
-      const token = localStorage.getItem('token');
+      const authToken = token || sessionStorage.getItem('token');
       const res = await axios.post('/api/ai/intent', { prompt: texto, userRole: 'CLIENTE' }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       if (res.data) {
         const { categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
@@ -371,6 +491,11 @@ export const DashboardCliente = () => {
     }
   };
 
+  const procesarInferenciaSemanticaRef = useRef(procesarInferenciaSemantica);
+  useEffect(() => {
+    procesarInferenciaSemanticaRef.current = procesarInferenciaSemantica;
+  });
+
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const text = e.target.value;
     setRequestForm(prev => ({ ...prev, descripcion: text }));
@@ -392,64 +517,77 @@ export const DashboardCliente = () => {
   ];
 
   useEffect(() => {
-    // Configurar SpeechRecognition
+    // Configurar SpeechRecognition una sola vez para no destruir la sesión activa al escribir/actualizar
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (SpeechRecognition) {
-      recognitionRef.current = new SpeechRecognition();
-      recognitionRef.current.continuous = true;
-      recognitionRef.current.interimResults = true;
-      recognitionRef.current.lang = 'es-BO';
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'es-BO';
 
-      recognitionRef.current.onresult = async (event: any) => {
-        let finalTranscript = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            finalTranscript += event.results[i][0].transcript;
-          }
+      recognition.onresult = async (event: any) => {
+        if (manualStopDictadoRef.current || dictadoStateRef.current !== 'escuchando') return;
+        let combinedTranscript = '';
+        for (let i = 0; i < event.results.length; ++i) {
+          combinedTranscript += event.results[i][0].transcript;
         }
-        
-        if (finalTranscript) {
-          setRequestForm(prev => ({ ...prev, descripcion: finalTranscript }));
-          transcriptDictadoRef.current = finalTranscript;
-          
+
+        const cleanTranscript = combinedTranscript.trim();
+        if (cleanTranscript) {
+          setRequestForm(prev => ({ ...prev, descripcion: cleanTranscript }));
+          transcriptDictadoRef.current = cleanTranscript;
+          latestDescripcionRef.current = cleanTranscript;
+
           if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
           voiceTimeoutRef.current = setTimeout(async () => {
-            if (dictadoStateRef.current === 'escuchando') {
+            if (dictadoStateRef.current === 'escuchando' && !manualStopDictadoRef.current) {
               try {
-                recognitionRef.current?.stop();
+                recognition.stop();
               } catch {}
               updateDictadoState('analizando');
-              await procesarInferenciaSemantica(finalTranscript);
+              await procesarInferenciaSemanticaRef.current(cleanTranscript);
             }
           }, 1200); // 1.2 segundos de pausa natural antes de procesar y detener
         }
       };
 
-      recognitionRef.current.onerror = (event: any) => {
+      recognition.onerror = (event: any) => {
         console.error('Error de reconocimiento de voz', event);
         if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
-        if (dictadoStateRef.current !== 'analizando') {
+        if (dictadoStateRef.current !== 'analizando' && !manualStopDictadoRef.current) {
           updateDictadoState('inactivo');
         }
       };
       
-      recognitionRef.current.onend = async () => {
+      recognition.onend = async () => {
         if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+        if (manualStopDictadoRef.current) {
+          manualStopDictadoRef.current = false;
+          return;
+        }
         if (dictadoStateRef.current === 'escuchando') {
-          const textToProcess = transcriptDictadoRef.current.trim() || requestForm.descripcion.trim();
+          const textToProcess = transcriptDictadoRef.current.trim() || latestDescripcionRef.current.trim();
           if (textToProcess.length >= 4) {
             updateDictadoState('analizando');
-            await procesarInferenciaSemantica(textToProcess);
+            await procesarInferenciaSemanticaRef.current(textToProcess);
           } else {
             updateDictadoState('inactivo');
           }
         }
       };
+
+      recognitionRef.current = recognition;
+      return () => {
+        if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+        try {
+          recognition.abort();
+        } catch {}
+      };
     }
-  }, [selectedCategory, requestForm.descripcion]);
+  }, []);
 
   const toggleListen = () => {
-    if (dictadoState === 'analizando') return;
+    if (dictadoStateRef.current === 'analizando') return;
 
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -457,21 +595,51 @@ export const DashboardCliente = () => {
       return;
     }
 
-    if (dictadoState === 'escuchando') {
+    if (dictadoStateRef.current === 'escuchando') {
       if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
-      const textToProcess = transcriptDictadoRef.current.trim() || requestForm.descripcion.trim();
-      if (textToProcess.length >= 4) {
-        updateDictadoState('analizando');
-        procesarInferenciaSemantica(textToProcess);
+      const isMobile = isMobileVoiceDevice();
+      if (isMobile) {
+        // Corte manual inmediato en móvil: detener escucha y procesar lo capturado hasta este momento
+        manualStopDictadoRef.current = true;
+        if ('speechSynthesis' in window) {
+          try {
+            const unlock = new SpeechSynthesisUtterance('');
+            window.speechSynthesis.speak(unlock);
+          } catch {}
+        }
+        try {
+          recognitionRef.current?.stop();
+        } catch {}
+        const textToProcess = transcriptDictadoRef.current.trim() || latestDescripcionRef.current.trim();
+        if (textToProcess.length >= 4) {
+          updateDictadoState('analizando');
+          procesarInferenciaSemantica(textToProcess);
+        } else {
+          transcriptDictadoRef.current = '';
+          updateDictadoState('inactivo');
+        }
       } else {
-        updateDictadoState('inactivo');
+        try {
+          recognitionRef.current?.stop();
+        } catch {}
+        const textToProcess = transcriptDictadoRef.current.trim() || latestDescripcionRef.current.trim();
+        if (textToProcess.length >= 4) {
+          updateDictadoState('analizando');
+          procesarInferenciaSemantica(textToProcess);
+        } else {
+          updateDictadoState('inactivo');
+        }
       }
     } else {
+      if ('speechSynthesis' in window) {
+        try {
+          const unlock = new SpeechSynthesisUtterance('');
+          window.speechSynthesis.speak(unlock);
+        } catch {}
+      }
       if (recognitionRef.current) {
         try {
+          manualStopDictadoRef.current = false;
           transcriptDictadoRef.current = '';
           recognitionRef.current.start();
           updateDictadoState('escuchando');
@@ -495,7 +663,7 @@ export const DashboardCliente = () => {
 
     setRequestStatus('searching');
     try {
-      const token = localStorage.getItem('token');
+      const authToken = token || sessionStorage.getItem('token');
       await axios.post('/api/solicitudes', {
         tipo_servicio: selectedCategory,
         descripcion: requestForm.descripcion,
@@ -504,7 +672,7 @@ export const DashboardCliente = () => {
         ubicacion_lng: selectedPosition.lng,
         macrodistrito: macrodistrito
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       setRequestForm({
         descripcion: '',
@@ -597,7 +765,19 @@ export const DashboardCliente = () => {
               </div>
 
               <div className="hidden sm:block space-y-3 flex-1 overflow-y-auto pr-2 custom-scrollbar">
-                <h3 className="text-sm font-bold text-textSecondary uppercase tracking-wider mb-2">Técnicos Sugeridos en tu Zona (Top {tecnicosSugeridos.length})</h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-sm font-bold text-textSecondary uppercase tracking-wider">Técnicos Sugeridos ({tecnicosSugeridos.length})</h3>
+                  <button
+                    type="button"
+                    onClick={handleManualRefresh}
+                    disabled={isRefreshing}
+                    className="text-xs text-primary hover:text-white bg-primary/15 hover:bg-primary/30 border border-primary/30 px-2.5 py-1 rounded-full flex items-center gap-1.5 transition-colors"
+                    title="Actualizar técnicos y solicitudes"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${isRefreshing ? 'animate-spin' : ''}`} />
+                    Actualizar
+                  </button>
+                </div>
                 {tecnicosSugeridos.length > 0 ? tecnicosSugeridos.map((tech, i) => (
                   <div 
                     key={i} 
@@ -942,7 +1122,18 @@ export const DashboardCliente = () => {
       case 'historial':
         return (
           <div className="p-6 md:p-8 flex-1 overflow-y-auto">
-            <h2 className="text-2xl font-bold text-white mb-6">Mis Solicitudes y Ofertas</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6 max-w-4xl mx-auto">
+              <h2 className="text-2xl font-bold text-white">Mis Solicitudes y Ofertas</h2>
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={isRefreshing}
+                className="bg-primary/20 hover:bg-primary/30 text-primary text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-primary/30 flex items-center gap-2 transition-colors"
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                Actualizar
+              </button>
+            </div>
             <div className="space-y-4 max-w-4xl mx-auto">
               {misSolicitudes.length === 0 ? (
                 <div className="text-center p-10 bg-slate-800/30 rounded-2xl border border-slate-700">
@@ -959,6 +1150,7 @@ export const DashboardCliente = () => {
                       <div className="text-right">
                         <span className={`px-2.5 py-1 text-xs rounded-full font-medium ${
                           sol.estado_solicitud === 'PENDIENTE' ? 'bg-amber-500/20 text-amber-300' :
+                          sol.estado_solicitud === 'OFERTADA' ? 'bg-indigo-500/20 text-indigo-300' :
                           sol.estado_solicitud === 'VINCULADA' ? 'bg-emerald-500/20 text-emerald-300' :
                           sol.estado_solicitud === 'FINALIZADA' ? 'bg-blue-500/20 text-blue-300' :
                           'bg-slate-700 text-slate-300'
@@ -968,7 +1160,7 @@ export const DashboardCliente = () => {
                       </div>
                     </div>
 
-                    {sol.estado_solicitud === 'PENDIENTE' && (
+                    {(sol.estado_solicitud === 'PENDIENTE' || sol.estado_solicitud === 'OFERTADA') && (
                       <button
                         onClick={() => fetchOfertas(sol.id_solicitud)}
                         className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors text-sm font-medium mb-4 flex items-center justify-center gap-2"
@@ -1130,7 +1322,18 @@ export const DashboardCliente = () => {
       case 'directorio':
         return (
           <div className="p-6 md:p-8 flex-1 overflow-y-auto">
-            <h2 className="text-2xl font-bold text-white mb-6">Directorio de Técnicos Verificados</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <h2 className="text-2xl font-bold text-white">Directorio de Técnicos Verificados</h2>
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={isRefreshing}
+                className="bg-primary/20 hover:bg-primary/30 text-primary text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-primary/30 flex items-center gap-2 transition-colors"
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                Actualizar
+              </button>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {verificados.length === 0 ? (
                 <div className="col-span-full text-center p-10 bg-slate-800/30 rounded-2xl border border-slate-700">
@@ -1311,7 +1514,7 @@ export const DashboardCliente = () => {
         isOpen={selectedTechnicianModalId !== null} 
         onClose={() => setSelectedTechnicianModalId(null)} 
         id_prestador={selectedTechnicianModalId} 
-        token={localStorage.getItem('token')}
+        token={activeToken}
       />
 
       {/* Rating Modal */}

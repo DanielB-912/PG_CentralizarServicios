@@ -1,6 +1,6 @@
-import { useState, useContext, useRef, useEffect } from 'react';
+import { useState, useContext, useRef, useEffect, useCallback } from 'react';
 import { AuthContext } from '../context/AuthContext';
-import { Wallet, Clock, LogOut, Plus, UploadCloud, X, FileText, Check, UserCircle, MapPin, Send, Loader2, ListTodo, CheckCircle, AlertTriangle, Lock } from 'lucide-react';
+import { Wallet, Clock, LogOut, Plus, UploadCloud, X, FileText, Check, UserCircle, MapPin, Send, Loader2, ListTodo, CheckCircle, AlertTriangle, Lock, RefreshCw } from 'lucide-react';
 import { ProfileModal } from '../components/ProfileModal';
 import { GlobalVoiceAssistant } from '../components/GlobalVoiceAssistant';
 import { toast } from 'react-hot-toast';
@@ -263,10 +263,21 @@ export const DashboardTecnico = () => {
   const [recotizarForm, setRecotizarForm] = useState<{ofertaId: number | null, monto: string, mensaje: string}>({ofertaId: null, monto: '', mensaje: ''});
 
   const [hasUnseenUpdates, setHasUnseenUpdates] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const activeTabRef = useRef(activeTab);
+  const isSuspendedRef = useRef(isSuspended);
+  const prevApprovedRef = useRef<number | null>(null);
+  const prevSuspendedRef = useRef<boolean>(isSuspended);
+
+  useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
+  useEffect(() => { isSuspendedRef.current = isSuspended; }, [isSuspended]);
+
+  const seenStorageKey = `tecnico_seen_ofertas_${user?.id_usuario || user?.id || 'default'}`;
 
   const getSeenOfferStates = (): Record<number, string> => {
     try {
-      return JSON.parse(localStorage.getItem('tecnico_seen_ofertas') || '{}');
+      return JSON.parse(localStorage.getItem(seenStorageKey) || '{}');
     } catch {
       return {};
     }
@@ -278,34 +289,21 @@ export const DashboardTecnico = () => {
       offers.forEach((o: any) => {
         seenMap[o.id_oferta] = o.estado_oferta;
       });
-      localStorage.setItem('tecnico_seen_ofertas', JSON.stringify(seenMap));
+      localStorage.setItem(seenStorageKey, JSON.stringify(seenMap));
     } catch (e) {
       console.error(e);
     }
   };
 
-  useEffect(() => {
-    fetchSaldo();
-    fetchFeed();
-    fetchPrestadorProfile();
-    fetchMisCotizaciones();
-  }, []);
-
-  useEffect(() => {
-    if (activeTab === 'cotizaciones') {
-      fetchMisCotizaciones();
-      markOffersAsSeen(misCotizaciones);
-      setHasUnseenUpdates(false);
-    }
-  }, [activeTab]);
-
-  const fetchMisCotizaciones = async () => {
+  const fetchMisCotizaciones = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
       const res = await axios.get('/api/ofertas/me', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       setMisCotizaciones(res.data);
-      if (activeTab === 'cotizaciones') {
+      if (activeTabRef.current === 'cotizaciones') {
         markOffersAsSeen(res.data);
         setHasUnseenUpdates(false);
       } else {
@@ -320,80 +318,197 @@ export const DashboardTecnico = () => {
         setHasUnseenUpdates(hasUnseen);
       }
     } catch (err) {
-      console.error(err);
+      if (!silent) console.error(err);
     }
-  };
+  }, [token, seenStorageKey]);
 
-  const fetchPrestadorProfile = async () => {
+  const fetchFeed = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
+    if (isSuspendedRef.current) {
+      if (!silent) setLoadingFeed(false);
+      setFeed([]);
+      return;
+    }
+    if (!silent) setLoadingFeed(true);
+    try {
+      const res = await fetch('/api/solicitudes/feed', {
+        headers: { 'Authorization': `Bearer ${authToken}` }
+      });
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        setFeed(data);
+        setSolicitudSeleccionada(prev => (prev && !data.some((s: any) => s.id_solicitud === prev) ? null : prev));
+      }
+    } catch (e) {
+      if (!silent) console.error(e);
+    } finally {
+      if (!silent) setLoadingFeed(false);
+    }
+  }, [token]);
+
+  const fetchPrestadorProfile = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
       const res = await fetch('/api/prestadores/me', {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { 'Authorization': `Bearer ${authToken}` }
       });
       if (res.ok) {
         const data = await res.json();
-        setPrestadorProfile(data);
+        let parsedCreds = data.credenciales;
+        if (typeof parsedCreds === 'string') {
+          try {
+            parsedCreds = JSON.parse(parsedCreds);
+          } catch {
+            parsedCreds = [];
+          }
+        }
+        const normalizedProfile = {
+          ...data,
+          credenciales: Array.isArray(parsedCreds) ? parsedCreds.filter(Boolean) : []
+        };
+        setPrestadorProfile(normalizedProfile);
+
+        const nextUserEstado = normalizedProfile.usuario_estado_activo !== undefined
+          ? normalizedProfile.usuario_estado_activo
+          : user?.estado_activo;
+        const nextSaldo = normalizedProfile.saldo !== undefined ? Number(normalizedProfile.saldo) : user?.prestador?.saldo;
+
+        if (
+          nextUserEstado !== user?.estado_activo ||
+          normalizedProfile.estado_activo !== user?.prestador?.estado_activo ||
+          nextSaldo !== user?.prestador?.saldo ||
+          normalizedProfile.especialidad !== user?.prestador?.especialidad ||
+          normalizedProfile.macrodistrito !== user?.prestador?.macrodistrito
+        ) {
+          updateUser({
+            estado_activo: nextUserEstado,
+            prestador: {
+              ...user?.prestador,
+              ...normalizedProfile,
+              saldo: nextSaldo
+            }
+          });
+        }
+
+        const nowApproved = Number(normalizedProfile.has_approved_credential || 0);
+        const nowSuspended = nextUserEstado === 0 || nextUserEstado === false || normalizedProfile.estado_activo === 0 || normalizedProfile.estado_activo === false;
+        isSuspendedRef.current = nowSuspended;
+
+        if ((prevApprovedRef.current === 0 && nowApproved === 1) || (prevSuspendedRef.current && !nowSuspended)) {
+          fetchFeed(true);
+        }
+        prevApprovedRef.current = nowApproved;
+        prevSuspendedRef.current = nowSuspended;
       }
     } catch (e) {
-      console.error(e);
+      if (!silent) console.error(e);
     }
-  };
+  }, [token, user?.estado_activo, user?.prestador, updateUser, fetchFeed]);
 
-  const fetchSaldo = async () => {
+  const fetchSaldo = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
       const res = await fetch('/api/monedero/saldo', {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { 'Authorization': `Bearer ${authToken}` }
       });
       const data = await res.json();
       if (data.saldo !== undefined) {
         const numSaldo = Number(data.saldo);
         setBalance(numSaldo);
         setPrestadorProfile((prev: any) => prev ? { ...prev, saldo: numSaldo } : prev);
-        updateUser({ prestador: { ...user?.prestador, saldo: numSaldo } });
+        if (Number(user?.prestador?.saldo) !== numSaldo) {
+          updateUser({ prestador: { ...user?.prestador, saldo: numSaldo } });
+        }
       }
     } catch (e) {
-      console.error(e);
+      if (!silent) console.error(e);
     }
-  };
-
-  const fetchFeed = async () => {
-    if (isSuspended) {
-      setLoadingFeed(false);
-      setFeed([]);
-      return;
-    }
-    setLoadingFeed(true);
-    try {
-      const res = await fetch('/api/solicitudes/feed', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      const data = await res.json();
-      if (Array.isArray(data)) setFeed(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingFeed(false);
-    }
-  };
+  }, [token, user?.prestador, updateUser]);
 
   const [resenas, setResenas] = useState<any[]>([]);
-  const fetchResenas = async () => {
-    if (!(user?.prestador as any)?.id_prestador) return;
+  const fetchResenas = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    const idPrestador = (user?.prestador as any)?.id_prestador || prestadorProfile?.id_prestador;
+    if (!idPrestador || !authToken) return;
     try {
-      const res = await fetch(`/api/prestadores/${(user?.prestador as any).id_prestador}/resenas`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+      const res = await fetch(`/api/prestadores/${idPrestador}/resenas`, {
+        headers: { 'Authorization': `Bearer ${authToken}` }
       });
       const data = await res.json();
       if (Array.isArray(data)) setResenas(data);
     } catch (e) {
-      console.error(e);
+      if (!silent) console.error(e);
+    }
+  }, [token, user?.prestador, prestadorProfile?.id_prestador]);
+
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      await Promise.all([
+        fetchSaldo(false),
+        fetchPrestadorProfile(false),
+        fetchFeed(false),
+        fetchMisCotizaciones(false),
+        activeTabRef.current === 'resenas' ? fetchResenas(false) : Promise.resolve()
+      ]);
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
   useEffect(() => {
-    if (activeTab === 'resenas') {
-      fetchResenas();
+    if (!token) return;
+    fetchSaldo(true);
+    fetchFeed(false);
+    fetchPrestadorProfile(true);
+    fetchMisCotizaciones(true);
+  }, [token]);
+
+  useEffect(() => {
+    if (activeTab === 'cotizaciones') {
+      fetchMisCotizaciones(true);
+      markOffersAsSeen(misCotizaciones);
+      setHasUnseenUpdates(false);
+    } else if (activeTab === 'resenas') {
+      fetchResenas(false);
     }
   }, [activeTab]);
+
+  // Refresco automático periódico silencioso + al recuperar el foco de la ventana
+  useEffect(() => {
+    if (!token) return;
+
+    const runSilentSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      fetchSaldo(true);
+      fetchPrestadorProfile(true);
+      fetchFeed(true);
+      fetchMisCotizaciones(true);
+      if (activeTabRef.current === 'resenas') {
+        fetchResenas(true);
+      }
+    };
+
+    const intervalId = setInterval(runSilentSync, 4000);
+    const handleFocus = () => runSilentSync();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runSilentSync();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [token, fetchSaldo, fetchPrestadorProfile, fetchFeed, fetchMisCotizaciones, fetchResenas]);
 
   const [rechargeStep, setRechargeStep] = useState<1 | 2 | 3>(1);
   const [selectedAmount, setSelectedAmount] = useState<number | null>(null);
@@ -512,6 +627,7 @@ export const DashboardTecnico = () => {
     setFilePreviews([]);
     setUploadStatus('idle');
     toast.success(`Se subieron ${uploadedCount} documento(s) exitosamente.`);
+    fetchPrestadorProfile(true);
   };
 
   const enviarOferta = async (e: React.FormEvent) => {
@@ -824,6 +940,28 @@ export const DashboardTecnico = () => {
                     </button>
                   </div>
                 )}
+
+                {Array.isArray(prestadorProfile?.credenciales) && prestadorProfile.credenciales.length > 0 && (
+                  <div className="mt-4 pt-4 border-t border-slate-700/60 space-y-2">
+                    <p className="text-xs font-semibold text-textSecondary uppercase tracking-wider">Estado de tus documentos</p>
+                    <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-1">
+                      {prestadorProfile.credenciales.map((cred: any) => (
+                        <div key={cred.id_credencial} className="bg-slate-800/70 border border-slate-700/60 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="text-xs text-slate-200 truncate">
+                            {(cred.tipo_documento || 'DOCUMENTO').replace(/_/g, ' ')}
+                          </span>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                            cred.estado_validacion === 'APROBADO' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
+                            cred.estado_validacion === 'RECHAZADO' ? 'bg-red-500/20 text-red-400 border border-red-500/30' :
+                            'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          }`}>
+                            {cred.estado_validacion}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -840,7 +978,7 @@ export const DashboardTecnico = () => {
                 </div>
               )}
 
-              {prestadorProfile && user?.telefono && user?.prestador?.especialidad && prestadorProfile.has_approved_credential !== 1 && (
+              {prestadorProfile && user?.telefono && user?.prestador?.especialidad && Number(prestadorProfile.has_approved_credential || 0) !== 1 && (
                 <div className="bg-blue-500/10 border border-blue-500/50 p-4 rounded-xl flex items-start gap-3 text-blue-400 mb-2">
                   <div className="mt-0.5">ℹ️</div>
                   <div>
@@ -869,19 +1007,21 @@ export const DashboardTecnico = () => {
                 </div>
               )}
 
-              {prestadorProfile && prestadorProfile.has_approved_credential !== 1 && (
+              {prestadorProfile && Number(prestadorProfile.has_approved_credential || 0) !== 1 && (
                 <div className="absolute inset-0 z-40 bg-background/80 backdrop-blur-sm rounded-2xl flex flex-col items-center justify-center p-6 text-center border border-red-500/30">
                   <div className="bg-red-500/20 p-4 rounded-full mb-4">
                     <LogOut className="h-10 w-10 text-red-400" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-2">⚠️ Funcionalidad Bloqueada</h2>
                   <p className="text-textSecondary max-w-md">
-                    Tu cuenta se encuentra en revisión. Una vez aprobada tu credencial, se habilitará el mapa y podrás enviar cotizaciones.
+                    {prestadorProfile.credenciales?.some((c: any) => c.estado_validacion === 'RECHAZADO') && !prestadorProfile.credenciales?.some((c: any) => c.estado_validacion === 'PENDIENTE')
+                      ? 'Tu documento anterior fue rechazado por la administración. Sube una nueva credencial en el panel izquierdo para volver a revisión.'
+                      : 'Tu cuenta se encuentra en revisión. Una vez aprobada tu credencial, se habilitará el mapa y podrás enviar cotizaciones.'}
                   </p>
                 </div>
               )}
 
-              <div className={`space-y-6 ${prestadorProfile && prestadorProfile.has_approved_credential === 0 ? 'pointer-events-none blur-sm opacity-50' : ''}`}>
+              <div className={`space-y-6 ${prestadorProfile && Number(prestadorProfile.has_approved_credential || 0) === 0 ? 'pointer-events-none blur-sm opacity-50' : ''}`}>
                 {balance < 0 && (
                   <div className="bg-rose-900/40 border-l-4 border-rose-500 p-4 rounded-r-xl flex flex-col sm:flex-row items-center justify-between gap-4 shadow-[0_0_15px_rgba(244,63,94,0.1)] mb-2">
                     <div className="flex items-center gap-3 text-rose-200">
@@ -1035,11 +1175,8 @@ export const DashboardTecnico = () => {
               <div className="glass-panel rounded-2xl p-6 flex flex-col">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-semibold text-white">Solicitudes Recientes en tu Zona</h2>
-                  <button onClick={fetchFeed} className="bg-primary/20 text-primary text-xs px-3 py-1 rounded-full border border-primary/30 flex items-center gap-2 hover:bg-primary/30 transition">
-                    <span className="relative flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
-                    </span>
+                  <button onClick={handleManualRefresh} disabled={isRefreshing} className="bg-primary/20 text-primary text-xs px-3 py-1 rounded-full border border-primary/30 flex items-center gap-2 hover:bg-primary/30 transition">
+                    <RefreshCw className={`h-3 w-3 ${isRefreshing ? 'animate-spin' : ''}`} />
                     Actualizar
                   </button>
                 </div>
@@ -1137,8 +1274,8 @@ export const DashboardTecnico = () => {
               <div className="glass-panel rounded-2xl p-6 flex flex-col">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-semibold text-white">Mis Cotizaciones Activas</h2>
-                  <button onClick={fetchMisCotizaciones} className="bg-primary/20 text-primary text-xs px-3 py-1 rounded-full border border-primary/30 flex items-center gap-2 hover:bg-primary/30 transition">
-                    <Loader2 className="h-3 w-3" /> Actualizar
+                  <button onClick={handleManualRefresh} disabled={isRefreshing} className="bg-primary/20 text-primary text-xs px-3 py-1 rounded-full border border-primary/30 flex items-center gap-2 hover:bg-primary/30 transition">
+                    <RefreshCw className={`h-3 w-3 ${isRefreshing ? 'animate-spin' : ''}`} /> Actualizar
                   </button>
                 </div>
 
@@ -1265,7 +1402,12 @@ export const DashboardTecnico = () => {
 
             {activeTab === 'resenas' && (
               <div className="glass-panel rounded-2xl p-6 relative h-[600px] flex flex-col border border-slate-700">
-                <h3 className="text-xl font-bold text-white mb-4">Mis Reseñas y Calificaciones</h3>
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-xl font-bold text-white">Mis Reseñas y Calificaciones</h3>
+                  <button onClick={handleManualRefresh} disabled={isRefreshing} className="bg-primary/20 text-primary text-xs px-3 py-1 rounded-full border border-primary/30 flex items-center gap-2 hover:bg-primary/30 transition">
+                    <RefreshCw className={`h-3 w-3 ${isRefreshing ? 'animate-spin' : ''}`} /> Actualizar
+                  </button>
+                </div>
                 <div className="flex-1 overflow-y-auto space-y-4 custom-scrollbar pr-2">
                   {resenas.length === 0 ? (
                     <div className="text-center text-textSecondary py-10">

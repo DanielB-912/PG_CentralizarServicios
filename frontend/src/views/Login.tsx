@@ -29,9 +29,9 @@ export const Login = () => {
     }
 
     try {
-      // Purge existing tokens before login to prevent desync
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      // Purge existing tab session tokens before login to prevent desync without affecting other open tabs
+      sessionStorage.removeItem('token');
+      sessionStorage.removeItem('user');
       delete axios.defaults.headers.common['Authorization'];
 
       const res = await axios.post('/api/auth/login', {

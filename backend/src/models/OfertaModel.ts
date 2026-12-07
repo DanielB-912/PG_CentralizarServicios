@@ -25,7 +25,7 @@ export class OfertaModel {
 
   static async findBySolicitud(id_solicitud: number): Promise<any[]> {
     const [rows] = await pool.execute<RowDataPacket[]>(
-      `SELECT o.*, p.especialidad, u.nombres, u.apellidos,
+      `SELECT o.*, p.especialidad, u.nombres, u.apellidos, u.foto_url,
               (SELECT AVG(c.puntuacion) FROM calificaciones c 
                INNER JOIN vinculaciones v ON c.id_vinculacion = v.id_vinculacion 
                WHERE v.id_prestador = p.id_prestador) as calificacion_promedio

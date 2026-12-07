@@ -1,14 +1,24 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useContext } from 'react';
 import { Mic, Volume2, X, Loader2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import axios from 'axios';
+import { AuthContext } from '../context/AuthContext';
 
 interface GlobalVoiceAssistantProps {
   onCommand: (intent: string, payload?: any) => void;
   role: 'CLIENTE' | 'PRESTADOR_TECNICO' | 'ADMINISTRADOR';
 }
 
+const isMobileVoiceDevice = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const isNarrow = window.innerWidth < 640;
+  const isCoarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const isMobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  return isNarrow || isCoarsePointer || isMobileUA;
+};
+
 export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantProps) => {
+  const { token: contextToken } = useContext(AuthContext);
   const [assistantState, setAssistantState] = useState<'inactivo' | 'escuchando' | 'analizando'>('inactivo');
   const assistantStateRef = useRef<'inactivo' | 'escuchando' | 'analizando'>('inactivo');
   const [voiceToastMessage, setVoiceToastMessage] = useState<string | null>(null);
@@ -16,6 +26,12 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
   const voiceTimeoutRef = useRef<any>(null);
   const silenceTimeoutRef = useRef<any>(null);
   const transcriptRef = useRef<string>('');
+  const manualStopRef = useRef<boolean>(false);
+  const onCommandRef = useRef(onCommand);
+
+  useEffect(() => {
+    onCommandRef.current = onCommand;
+  }, [onCommand]);
 
   const updateState = (newState: 'inactivo' | 'escuchando' | 'analizando') => {
     assistantStateRef.current = newState;
@@ -40,12 +56,12 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
 
     updateState('analizando');
     try {
-      const token = localStorage.getItem('token');
+      const activeToken = contextToken || sessionStorage.getItem('token');
       const res = await axios.post('/api/ai/intent', {
         prompt: text,
         userRole: role
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${activeToken}` }
       });
       
       const { action, categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
@@ -87,7 +103,7 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
       }
       
       if (!isUnserviceable && !isAmbiguous) {
-        onCommand(action, { categoriaInferida, resumenProblema });
+        onCommandRef.current(action, { categoriaInferida, resumenProblema });
       }
     } catch (error) {
       toast.error('Error procesando el comando de voz con IA.');
@@ -96,15 +112,21 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
     }
   };
 
+  const processSpeechRef = useRef(processSpeech);
+  useEffect(() => {
+    processSpeechRef.current = processSpeech;
+  });
+
   useEffect(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (SpeechRecognition) {
-      recognitionRef.current = new SpeechRecognition();
-      recognitionRef.current.continuous = false;
-      recognitionRef.current.interimResults = true;
-      recognitionRef.current.lang = 'es-BO';
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.lang = 'es-BO';
 
-      recognitionRef.current.onresult = (event: any) => {
+      recognition.onresult = (event: any) => {
+        if (manualStopRef.current || assistantStateRef.current !== 'escuchando') return;
         let currentTranscript = '';
         for (let i = 0; i < event.results.length; i++) {
           currentTranscript += event.results[i][0].transcript;
@@ -113,40 +135,52 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
 
         if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
         silenceTimeoutRef.current = setTimeout(() => {
-          if (assistantStateRef.current === 'escuchando') {
+          if (assistantStateRef.current === 'escuchando' && !manualStopRef.current) {
             try {
-              recognitionRef.current?.stop();
+              recognition.stop();
             } catch {}
             updateState('analizando');
-            processSpeech(transcriptRef.current);
+            processSpeechRef.current(transcriptRef.current);
           }
         }, 1200);
       };
 
-      recognitionRef.current.onerror = (event: any) => {
+      recognition.onerror = (event: any) => {
         console.error('Error de reconocimiento de voz:', event);
         if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
-        if (assistantStateRef.current !== 'analizando') {
+        if (assistantStateRef.current !== 'analizando' && !manualStopRef.current) {
           updateState('inactivo');
         }
       };
       
-      recognitionRef.current.onend = () => {
+      recognition.onend = () => {
         if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
+        if (manualStopRef.current) {
+          manualStopRef.current = false;
+          return;
+        }
         if (assistantStateRef.current === 'escuchando') {
           if (transcriptRef.current.trim().length > 0) {
             updateState('analizando');
-            processSpeech(transcriptRef.current);
+            processSpeechRef.current(transcriptRef.current);
           } else {
             updateState('inactivo');
           }
         }
       };
+
+      recognitionRef.current = recognition;
+      return () => {
+        if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
+        try {
+          recognition.abort();
+        } catch {}
+      };
     }
-  }, [role, onCommand]);
+  }, []);
 
   const toggleListen = () => {
-    if (assistantState === 'analizando') return;
+    if (assistantStateRef.current === 'analizando') return;
 
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -154,16 +188,38 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
       return;
     }
 
-    if (assistantState === 'escuchando') {
+    if (assistantStateRef.current === 'escuchando') {
       if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
-      if (transcriptRef.current.trim().length > 0) {
-        updateState('analizando');
-        processSpeech(transcriptRef.current);
+      const isMobile = isMobileVoiceDevice();
+      if (isMobile) {
+        // Corte manual inmediato en móvil: detener escucha y procesar el texto capturado hasta ese momento
+        manualStopRef.current = true;
+        if ('speechSynthesis' in window) {
+          try {
+            const unlock = new SpeechSynthesisUtterance('');
+            window.speechSynthesis.speak(unlock);
+          } catch {}
+        }
+        try {
+          recognitionRef.current?.stop();
+        } catch {}
+        const capturedText = transcriptRef.current.trim();
+        if (capturedText.length > 0) {
+          updateState('analizando');
+          processSpeech(capturedText);
+        } else {
+          updateState('inactivo');
+        }
       } else {
-        updateState('inactivo');
+        try {
+          recognitionRef.current?.stop();
+        } catch {}
+        if (transcriptRef.current.trim().length > 0) {
+          updateState('analizando');
+          processSpeech(transcriptRef.current);
+        } else {
+          updateState('inactivo');
+        }
       }
     } else {
       if ('speechSynthesis' in window) {
@@ -175,6 +231,7 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
 
       if (recognitionRef.current) {
         try {
+          manualStopRef.current = false;
           window.speechSynthesis.cancel();
           setVoiceToastMessage(null);
           transcriptRef.current = '';

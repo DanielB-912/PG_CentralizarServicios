@@ -17,11 +17,11 @@ export const ProtectedRoute = ({ allowedRoles }: ProtectedRouteProps) => {
     // Redirigir al dashboard correspondiente si no tiene permiso
     switch (user.rol) {
       case 'ADMINISTRADOR':
-        return <Navigate to="/dashboard/admin" replace />;
+        return <Navigate to="/admin" replace />;
       case 'PRESTADOR_TECNICO':
-        return <Navigate to="/dashboard/tecnico" replace />;
+        return <Navigate to="/tecnico" replace />;
       case 'CLIENTE':
-        return <Navigate to="/dashboard/cliente" replace />;
+        return <Navigate to="/cliente" replace />;
       default:
         return <Navigate to="/login" replace />;
     }

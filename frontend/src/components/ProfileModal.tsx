@@ -200,8 +200,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
       });
       
       setFormData(prev => ({ ...prev, foto_url: res.data.foto_url }));
+      updateUser({ foto_url: res.data.foto_url });
       setStatus('success');
-      toast.success('Foto de perfil actualizada. Reinicia sesión para ver los cambios.');
+      toast.success('Foto de perfil actualizada correctamente.');
     } catch (err: any) {
       console.error(err);
       setStatus('error');

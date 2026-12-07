@@ -26,11 +26,18 @@ export class PrestadorController {
 
   static async getCercanos(req: Request, res: Response) {
     try {
-      const { macrodistrito, especialidad } = req.query;
+      const { macrodistrito, especialidad, lat, lng } = req.query;
       if (!macrodistrito) {
         return res.status(400).json({ error: 'El macrodistrito es requerido' });
       }
-      const cercanos = await PrestadorModel.getCercanos(String(macrodistrito), especialidad ? String(especialidad) : undefined);
+      const parsedLat = lat !== undefined && lat !== '' ? Number(lat) : undefined;
+      const parsedLng = lng !== undefined && lng !== '' ? Number(lng) : undefined;
+      const cercanos = await PrestadorModel.getCercanos(
+        String(macrodistrito),
+        especialidad ? String(especialidad) : undefined,
+        parsedLat,
+        parsedLng
+      );
       res.json(cercanos);
     } catch (error: any) {
       res.status(500).json({ error: error.message });

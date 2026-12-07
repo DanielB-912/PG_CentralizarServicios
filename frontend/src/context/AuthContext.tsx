@@ -37,33 +37,45 @@ interface AuthContextType {
 export const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-
-  useEffect(() => {
-    const storedToken = localStorage.getItem('token');
-    const storedUser = localStorage.getItem('user');
-
-    if (storedToken && storedUser) {
-      setToken(storedToken);
-      setUser(JSON.parse(storedUser));
+  const [token, setToken] = useState<string | null>(() => {
+    const storedToken = sessionStorage.getItem('token');
+    if (storedToken) {
       axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
     }
-  }, []);
+    return storedToken;
+  });
+
+  const [user, setUser] = useState<User | null>(() => {
+    const storedUser = sessionStorage.getItem('user');
+    if (!storedUser) return null;
+    try {
+      return JSON.parse(storedUser);
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    if (token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+    } else {
+      delete axios.defaults.headers.common['Authorization'];
+    }
+  }, [token]);
 
   const login = (newToken: string, newUser: User) => {
     setToken(newToken);
     setUser(newUser);
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('user', JSON.stringify(newUser));
+    sessionStorage.setItem('token', newToken);
+    sessionStorage.setItem('user', JSON.stringify(newUser));
     axios.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
   };
 
   const logout = () => {
     setToken(null);
     setUser(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    sessionStorage.removeItem('token');
+    sessionStorage.removeItem('user');
     delete axios.defaults.headers.common['Authorization'];
   };
 
@@ -71,16 +83,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(prev => {
       if (!prev) return prev;
       const updatedUser = { ...prev, ...partialUser };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
+      sessionStorage.setItem('user', JSON.stringify(updatedUser));
       return updatedUser;
     });
   };
 
   const refreshUser = async () => {
-    const currentToken = token || localStorage.getItem('token');
+    const currentToken = token || sessionStorage.getItem('token');
     if (!currentToken) return;
     try {
-      const storedUser = localStorage.getItem('user');
+      const storedUser = sessionStorage.getItem('user');
       const currentUser = storedUser ? JSON.parse(storedUser) : user;
       if (currentUser?.rol === 'PRESTADOR_TECNICO') {
         const [saldoRes, prestadorRes] = await Promise.all([
@@ -89,8 +101,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         ]);
         const newSaldo = saldoRes?.data?.saldo !== undefined ? Number(saldoRes.data.saldo) : currentUser?.prestador?.saldo;
         const prestadorData = prestadorRes?.data || {};
+        const nextEstadoUsuario = prestadorData.usuario_estado_activo !== undefined
+          ? prestadorData.usuario_estado_activo
+          : currentUser?.estado_activo;
         const updated = {
           ...currentUser,
+          estado_activo: nextEstadoUsuario,
           prestador: {
             ...currentUser?.prestador,
             ...prestadorData,
@@ -98,7 +114,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           }
         };
         setUser(updated);
-        localStorage.setItem('user', JSON.stringify(updated));
+        sessionStorage.setItem('user', JSON.stringify(updated));
       }
     } catch (e) {
       console.error('Error al refrescar usuario:', e);

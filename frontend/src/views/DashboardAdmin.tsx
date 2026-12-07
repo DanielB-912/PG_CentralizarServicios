@@ -1,6 +1,6 @@
-import { useState, useContext, useEffect } from 'react';
+import { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import { AuthContext } from '../context/AuthContext';
-import { Users, BarChart3, Settings, LogOut, Search, Plus, Edit2, Trash2, X, Briefcase, Mail, Lock, Eye, EyeOff, UserCircle, FileText, Check, XCircle, Download, Clock, RotateCcw } from 'lucide-react';
+import { Users, BarChart3, Settings, LogOut, Search, Plus, Edit2, Trash2, X, Briefcase, Mail, Lock, Eye, EyeOff, UserCircle, FileText, Check, XCircle, Download, Clock, RotateCcw, RefreshCw } from 'lucide-react';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
 import { MapContainer, TileLayer, Marker, Circle } from 'react-leaflet';
@@ -171,85 +171,175 @@ export const DashboardAdmin = () => {
     macrodistritos: [], 
     transacciones: [] 
   });
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  useEffect(() => {
-    fetchUsers();
-    fetchConfig();
-    fetchCredenciales();
-    fetchReportes();
-  }, []);
+  const activeTabRef = useRef(activeTab);
+  const inspectingUserRef = useRef<Usuario | null>(inspectingUser);
+  const credTypeOverridesRef = useRef<Record<number, string>>({});
 
-  const fetchReportes = async () => {
+  useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
+  useEffect(() => { inspectingUserRef.current = inspectingUser; }, [inspectingUser]);
+
+  const fetchReportes = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
       const response = await axios.get('/api/admin/reportes', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
-      console.log("Datos Reportes Admin recibidos:", response.data);
       setReportes(response.data?.data || response.data);
     } catch (error) {
-      console.error('Error al obtener reportes:', error);
+      if (!silent) console.error('Error al obtener reportes:', error);
     }
-  };
+  }, [token]);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
       const response = await axios.get('/api/users', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
-      setUsuarios(response.data);
-    } catch (error) {
-      console.error('Error al obtener usuarios:', error);
-    }
-  };
+      const usersList: Usuario[] = Array.isArray(response.data) ? response.data : [];
+      setUsuarios(usersList);
 
-  const fetchConfig = async () => {
+      const currentInspecting = inspectingUserRef.current;
+      if (currentInspecting) {
+        const targetId = currentInspecting.id_usuario || currentInspecting.id;
+        const freshMatch = usersList.find(u => (u.id_usuario || u.id) === targetId);
+        if (freshMatch) {
+          setInspectingUser(freshMatch);
+        }
+      }
+    } catch (error) {
+      if (!silent) console.error('Error al obtener usuarios:', error);
+    }
+  }, [token]);
+
+  const fetchConfig = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
       const response = await axios.get('/api/admin/configuracion/comision', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
-      if (response.data.comision) {
+      if (response.data.comision !== undefined) {
         setComision(response.data.comision);
       }
     } catch (error) {
-      console.error('Error al obtener config:', error);
+      if (!silent) console.error('Error al obtener config:', error);
     }
-  };
+  }, [token]);
 
   const saveConfig = async () => {
     try {
+      const authToken = token || sessionStorage.getItem('token');
       await axios.put('/api/admin/configuracion/comision', { comision }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
       toast.success('Configuración guardada exitosamente');
+      fetchReportes(true);
     } catch (error) {
       console.error('Error al guardar config:', error);
       toast.error('Error al guardar la configuración');
     }
   };
 
-  const fetchCredenciales = async () => {
+  const fetchCredenciales = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
     try {
       const response = await axios.get('/api/admin/credenciales/pendientes', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
-      setCredenciales(response.data);
+      const list: Credencial[] = Array.isArray(response.data) ? response.data : [];
+      setCredenciales(
+        list.map(c => ({
+          ...c,
+          tipo_documento: credTypeOverridesRef.current[c.id_credencial] || c.tipo_documento
+        }))
+      );
     } catch (error) {
-      console.error('Error al obtener credenciales:', error);
+      if (!silent) console.error('Error al obtener credenciales:', error);
+    }
+  }, [token]);
+
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      await Promise.all([
+        fetchUsers(false),
+        fetchCredenciales(false),
+        fetchReportes(false),
+        activeTabRef.current !== 'configuracion' ? fetchConfig(false) : Promise.resolve()
+      ]);
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
+  const handleOpenInspectUser = (u: Usuario) => {
+    setInspectingUser(u);
+    fetchUsers(true);
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    fetchUsers(false);
+    fetchConfig(false);
+    fetchCredenciales(false);
+    fetchReportes(false);
+  }, [token, fetchUsers, fetchConfig, fetchCredenciales, fetchReportes]);
+
+  // Refresco automático periódico silencioso + al volver al foco de la ventana
+  useEffect(() => {
+    if (!token) return;
+
+    const runSilentSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      fetchUsers(true);
+      fetchCredenciales(true);
+      fetchReportes(true);
+      if (activeTabRef.current !== 'configuracion') {
+        fetchConfig(true);
+      }
+    };
+
+    const intervalId = setInterval(runSilentSync, 4000);
+    const handleFocus = () => runSilentSync();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runSilentSync();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [token, fetchUsers, fetchCredenciales, fetchReportes, fetchConfig]);
+
   const handleValidarCredencial = async (id: number, estado: string, tipoDocumentoActualizado?: string) => {
     try {
+      const authToken = token || sessionStorage.getItem('token');
       await axios.put(`/api/admin/credenciales/${id}/validar`, {
         estado_validacion: estado,
         observaciones_admin: '',
         tipo_documento: tipoDocumentoActualizado
       }, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${authToken}` }
       });
-      fetchCredenciales();
+      delete credTypeOverridesRef.current[id];
+      toast.success(estado === 'APROBADO' ? 'Credencial aprobada correctamente' : 'Credencial rechazada');
+      fetchCredenciales(true);
+      fetchUsers(true);
     } catch (error) {
       console.error('Error al validar credencial:', error);
+      toast.error('Error al validar credencial');
     }
   };
 
@@ -420,17 +510,18 @@ export const DashboardAdmin = () => {
     const finalY = (doc as any).lastAutoTable.finalY || 100;
     doc.text('Historial de Transacciones (Comisiones)', 14, finalY + 12);
 
+    const tasaPdf = Number(reportes.tasaComision || comision || 8);
     let sumaComisiones = 0;
     const tableData = (reportes.transacciones || []).map((t: any, idx: number) => {
-      const comision = parseFloat(t.monto) * 0.08;
-      sumaComisiones += comision;
+      const comisionCalculada = t.comision !== undefined ? parseFloat(t.comision) : parseFloat(t.monto) * (tasaPdf / 100);
+      sumaComisiones += comisionCalculada;
       return [
         (idx + 1).toString(),
         new Date(t.fecha).toLocaleString('es-BO', { timeZone: 'America/La_Paz' }),
         `${t.prestador}`,
         `${t.prestador_especialidad || 'Especialista'}`,
         `Bs. ${t.monto}`,
-        `Bs. ${comision.toFixed(2)}`
+        `Bs. ${comisionCalculada.toFixed(2)}`
       ];
     });
 
@@ -440,7 +531,7 @@ export const DashboardAdmin = () => {
 
     autoTable(doc, {
       startY: finalY + 17,
-      head: [['#', 'Fecha y Hora', 'Prestador', 'Especialidad', 'Monto Servicio', 'Comisión (8%)']],
+      head: [['#', 'Fecha y Hora', 'Prestador', 'Especialidad', 'Monto Servicio', `Comisión (${tasaPdf}%)`]],
       body: tableData,
       theme: 'grid',
       headStyles: { fillColor: [30, 41, 59] },
@@ -481,14 +572,24 @@ export const DashboardAdmin = () => {
       case 'metricas':
         return (
           <div className="space-y-6">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap justify-between items-center gap-3">
               <h2 className="text-2xl font-bold text-white">Reportes y Sostenibilidad Financiera</h2>
-              <button 
-                onClick={handleExportPDF}
-                className="btn-primary py-2 px-4 flex items-center gap-2"
-              >
-                <Download className="h-5 w-5" /> Exportar a PDF
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleManualRefresh}
+                  disabled={isRefreshing}
+                  className="bg-primary/20 hover:bg-primary/30 text-primary text-sm font-medium py-2 px-4 rounded-xl border border-primary/30 flex items-center gap-2 transition-colors"
+                >
+                  <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} /> Actualizar
+                </button>
+                <button 
+                  onClick={handleExportPDF}
+                  className="btn-primary py-2 px-4 flex items-center gap-2"
+                >
+                  <Download className="h-5 w-5" /> Exportar a PDF
+                </button>
+              </div>
             </div>
             
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
@@ -573,7 +674,17 @@ export const DashboardAdmin = () => {
             </div>
 
             <div className="glass-panel rounded-xl overflow-hidden border border-slate-700 mt-6">
-              <h3 className="text-lg font-bold text-white p-4 border-b border-slate-700">Historial de Transacciones (Últimas 100)</h3>
+              <div className="flex items-center justify-between p-4 border-b border-slate-700">
+                <h3 className="text-lg font-bold text-white">Historial de Transacciones (Últimas 100)</h3>
+                <button
+                  type="button"
+                  onClick={handleManualRefresh}
+                  disabled={isRefreshing}
+                  className="bg-primary/20 hover:bg-primary/30 text-primary text-xs font-medium px-3 py-1.5 rounded-full border border-primary/30 flex items-center gap-1.5 transition-colors"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} /> Actualizar
+                </button>
+              </div>
               <div className="overflow-x-auto max-h-96">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -635,13 +746,24 @@ export const DashboardAdmin = () => {
                   <option value="ADMINISTRADOR">Admin</option>
                 </select>
               </div>
-              <button 
-                onClick={() => setShowModal(true)}
-                className="btn-primary flex items-center gap-2 whitespace-nowrap"
-              >
-                <Plus className="h-5 w-5" />
-                Registrar Usuario
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleManualRefresh}
+                  disabled={isRefreshing}
+                  className="bg-primary/20 hover:bg-primary/30 text-primary text-sm font-medium py-2.5 px-4 rounded-xl border border-primary/30 flex items-center gap-2 whitespace-nowrap transition-colors"
+                >
+                  <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  Actualizar
+                </button>
+                <button 
+                  onClick={() => setShowModal(true)}
+                  className="btn-primary flex items-center gap-2 whitespace-nowrap"
+                >
+                  <Plus className="h-5 w-5" />
+                  Registrar Usuario
+                </button>
+              </div>
             </div>
 
             <div className="glass-panel rounded-xl overflow-hidden border border-slate-700">
@@ -681,7 +803,7 @@ export const DashboardAdmin = () => {
                         <td className="p-4 text-right">
                           <div className="flex items-center justify-end gap-2">
                             <button 
-                              onClick={() => setInspectingUser(u)} 
+                              onClick={() => handleOpenInspectUser(u)} 
                               className="p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 rounded-lg transition-colors"
                               title="Inspeccionar perfil y antecedentes"
                             >
@@ -725,7 +847,17 @@ export const DashboardAdmin = () => {
       case 'credenciales':
         return (
           <div className="space-y-6">
-            <h2 className="text-2xl font-bold text-white mb-6">Revisión de Credenciales</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <h2 className="text-2xl font-bold text-white">Revisión de Credenciales</h2>
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={isRefreshing}
+                className="bg-primary/20 hover:bg-primary/30 text-primary text-sm font-medium py-2 px-4 rounded-xl border border-primary/30 flex items-center gap-2 transition-colors"
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} /> Actualizar
+              </button>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {credenciales.length === 0 && (
                 <div className="col-span-full text-center text-textSecondary p-10 border border-slate-700 rounded-xl bg-slate-800/20">
@@ -748,6 +880,7 @@ export const DashboardAdmin = () => {
                     value={cred.tipo_documento}
                     onChange={(e) => {
                       const newType = e.target.value;
+                      credTypeOverridesRef.current[cred.id_credencial] = newType;
                       setCredenciales(prev => prev.map(c => c.id_credencial === cred.id_credencial ? { ...c, tipo_documento: newType } : c));
                     }}
                   >
