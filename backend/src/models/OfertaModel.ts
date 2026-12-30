@@ -63,10 +63,13 @@ export class OfertaModel {
 
   static async findByPrestador(id_prestador: number): Promise<any[]> {
     const [rows] = await pool.execute<RowDataPacket[]>(
-      `SELECT o.*, s.tipo_servicio, s.descripcion, u.direccion as direccion, s.ubicacion_lat as latitud, s.ubicacion_lng as longitud, s.presupuesto, s.macrodistrito, s.fecha_solicitud, u.nombres as cliente_nombres, u.apellidos as cliente_apellidos, u.telefono as cliente_telefono 
+      `SELECT o.*, s.tipo_servicio, s.descripcion, u.direccion as direccion, s.ubicacion_lat as latitud, s.ubicacion_lng as longitud, s.presupuesto, s.macrodistrito, s.fecha_solicitud,
+              u.nombres as cliente_nombres, u.apellidos as cliente_apellidos, u.telefono as cliente_telefono,
+              v.id_vinculacion, v.estado_vinculacion, v.valor_acordado, v.comision_aplicada, v.fecha_vinculacion, v.fecha_cierre_prestador, v.auditoria_pendiente, v.observacion_prestador
        FROM ofertas o
        INNER JOIN solicitudes s ON o.id_solicitud = s.id_solicitud
        INNER JOIN usuarios u ON s.id_cliente = u.id_usuario
+       LEFT JOIN vinculaciones v ON o.id_solicitud = v.id_solicitud AND o.id_prestador = v.id_prestador
        WHERE o.id_prestador = ? ORDER BY o.fecha_oferta DESC`,
       [id_prestador]
     );

@@ -214,6 +214,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentPassword.trim()) {
+      toast.error('Por favor, ingresa tu contraseña actual');
+      setStatus('error');
+      return;
+    }
+    if (!newPassword.trim()) {
+      toast.error('Por favor, ingresa la nueva contraseña');
+      setStatus('error');
+      return;
+    }
     if (newPassword !== confirmPassword) {
       toast.error('Las contraseñas nuevas no coinciden');
       setStatus('error');
@@ -244,6 +254,28 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
 
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.nombres.trim() || !formData.apellidos.trim()) {
+      toast.error('Por favor, completa tus nombres y apellidos');
+      setStatus('error');
+      return;
+    }
+    if (!formData.telefono.trim()) {
+      toast.error('Por favor, ingresa tu número de teléfono');
+      setStatus('error');
+      return;
+    }
+    if (user?.rol === 'PRESTADOR_TECNICO') {
+      if (!formData.especialidad.trim()) {
+        toast.error('Por favor, selecciona tu especialidad profesional');
+        setStatus('error');
+        return;
+      }
+      if (!formData.macrodistrito.trim()) {
+        toast.error('Por favor, selecciona tu macrodistrito base');
+        setStatus('error');
+        return;
+      }
+    }
     try {
       setStatus('loading');
       
@@ -416,7 +448,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
                   Información Personal
                 </h3>
                 
-                <form onSubmit={handleProfileSubmit} className="space-y-4">
+                <form onSubmit={handleProfileSubmit} noValidate className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-textSecondary mb-1.5 uppercase tracking-wider">Nombres</label>
@@ -590,7 +622,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
                   Seguridad y Acceso
                 </h3>
                 
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} noValidate className="space-y-4">
                   <div>
                     <label className="block text-xs font-medium text-textSecondary mb-1.5 uppercase tracking-wider">Contraseña Actual</label>
                     <div className="relative">

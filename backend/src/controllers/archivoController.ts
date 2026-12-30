@@ -28,13 +28,21 @@ export class ArchivoController {
         /carnet|ci|cedula|identidad/i.test(r.tipo_documento)
       );
 
-      if (isSensitiveDoc) {
+      // Consultar también si corresponde a evidencia de cierre de vinculación
+      const [vincRows] = await pool.execute<RowDataPacket[]>(
+        `SELECT id_vinculacion FROM vinculaciones 
+         WHERE evidencia_cierre_url LIKE ? OR evidencia_cierre_url LIKE ?`,
+        [`%${filename}`, `%/${filename}`]
+      );
+      const isEvidenciaCierre = vincRows.length > 0 || filename.startsWith('evidencia-');
+
+      if (isSensitiveDoc || isEvidenciaCierre) {
         const user = (req as any).user;
         if (!user) {
           return res.status(401).json({ error: 'Acceso denegado. Se requiere autenticación.' });
         }
         if (user.rol !== 'ADMINISTRADOR') {
-          return res.status(403).json({ error: 'Acceso denegado. Solo administradores pueden visualizar documentos sensibles de identidad.' });
+          return res.status(403).json({ error: 'Acceso denegado. Solo administradores pueden visualizar este documento.' });
         }
       }
 

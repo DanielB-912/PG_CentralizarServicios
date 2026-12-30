@@ -5,6 +5,7 @@ import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { AuthContext } from '../context/AuthContext';
+import { formatDateShort } from '../utils/dateFormat';
 
 const ModalMapUpdater = () => {
   const map = useMap();
@@ -300,7 +301,7 @@ export const TecnicoPublicProfileModal: React.FC<TecnicoPublicProfileModalProps>
                               <Star key={j} className={`h-4 w-4 ${j < r.rating ? 'fill-amber-400' : 'text-slate-600'}`} />
                             ))}
                           </div>
-                          <span className="text-xs text-slate-500">{new Date(r.fecha).toLocaleDateString()}</span>
+                          <span className="text-xs text-slate-500">{formatDateShort(r.fecha)}</span>
                         </div>
                         <p className="text-slate-300 text-sm italic mb-2">"{r.comentario || 'Sin comentario'}"</p>
                         {r.solicitud_descripcion && (

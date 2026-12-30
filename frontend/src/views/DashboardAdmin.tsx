@@ -1,6 +1,6 @@
 import { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import { AuthContext } from '../context/AuthContext';
-import { Users, BarChart3, Settings, LogOut, Search, Plus, Edit2, Trash2, X, Briefcase, Mail, Lock, Eye, EyeOff, UserCircle, FileText, Check, XCircle, Download, Clock, RotateCcw, RefreshCw } from 'lucide-react';
+import { Users, BarChart3, Settings, LogOut, Search, Plus, Edit2, Trash2, X, Briefcase, Mail, Lock, Eye, EyeOff, UserCircle, FileText, Check, XCircle, Download, Clock, RotateCcw, RefreshCw, ShieldAlert } from 'lucide-react';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
 import { MapContainer, TileLayer, Marker, Circle } from 'react-leaflet';
@@ -8,6 +8,7 @@ import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { ProfileModal } from '../components/ProfileModal';
 import { GlobalVoiceAssistant } from '../components/GlobalVoiceAssistant';
+import { formatDateShort, formatDateTime, formatDayMonth } from '../utils/dateFormat';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -64,7 +65,7 @@ interface Credencial {
 
 export const DashboardAdmin = () => {
   const { user, token, logout } = useContext(AuthContext);
-  const [activeTab, setActiveTab] = useState<'metricas' | 'usuarios' | 'credenciales' | 'configuracion'>('metricas');
+  const [activeTab, setActiveTab] = useState<'metricas' | 'usuarios' | 'credenciales' | 'auditoria' | 'configuracion'>('metricas');
   
   // Perfil global
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -75,25 +76,32 @@ export const DashboardAdmin = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('TODOS');
   
-  // Estado para Credenciales
+  // Estado para Credenciales y Auditoría de Cierres
   const [credenciales, setCredenciales] = useState<Credencial[]>([]);
-  const [documentViewer, setDocumentViewer] = useState<{ isOpen: boolean; url: string; type: string }>({ isOpen: false, url: '', type: '' });
+  const [auditorias, setAuditorias] = useState<any[]>([]);
+  const [auditoriaConfirmModal, setAuditoriaConfirmModal] = useState<{
+    isOpen: boolean;
+    tipo: 'reembolsar' | 'suspender';
+    auditoria: any | null;
+  }>({ isOpen: false, tipo: 'reembolsar', auditoria: null });
+  const [processingAuditoria, setProcessingAuditoria] = useState(false);
+  const [documentViewer, setDocumentViewer] = useState<{ isOpen: boolean; url: string; type: string; filename?: string }>({ isOpen: false, url: '', type: '' });
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [docBlobUrl, setDocBlobUrl] = useState<string | null>(null);
 
   const handleOpenDocumentViewer = async (docUrl: string) => {
     const isPdf = docUrl.toLowerCase().endsWith('.pdf');
     const type = isPdf ? 'pdf' : 'image';
-    setDocumentViewer({ isOpen: true, url: '', type });
+    const filename = docUrl.split('/').pop() || 'documento';
+    setDocumentViewer({ isOpen: true, url: '', type, filename });
     setLoadingDoc(true);
 
     try {
-      const filename = docUrl.split('/').pop();
       const targetUrl = filename ? `/api/archivos/uploads/${filename}` : docUrl;
 
       const response = await fetch(targetUrl, {
         headers: {
-          'Authorization': `Bearer ${token}`
+          'Authorization': `Bearer ${token || sessionStorage.getItem('token')}`
         }
       });
 
@@ -104,7 +112,7 @@ export const DashboardAdmin = () => {
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(blob);
       setDocBlobUrl(blobUrl);
-      setDocumentViewer({ isOpen: true, url: blobUrl, type });
+      setDocumentViewer({ isOpen: true, url: blobUrl, type, filename });
     } catch (err: any) {
       console.error('Error al obtener documento seguro:', err);
       toast.error('No se pudo cargar el documento sensible: ' + (err.message || 'Error de acceso'));
@@ -264,12 +272,55 @@ export const DashboardAdmin = () => {
     }
   }, [token]);
 
+  const fetchAuditorias = useCallback(async (silent = false) => {
+    const authToken = token || sessionStorage.getItem('token');
+    if (!authToken) return;
+    try {
+      const response = await axios.get('/api/admin/vinculaciones/auditoria', {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      setAuditorias(Array.isArray(response.data) ? response.data : []);
+    } catch (error) {
+      if (!silent) console.error('Error al obtener auditorías de cierre:', error);
+    }
+  }, [token]);
+
+  const handleConfirmAuditoriaAction = async () => {
+    const target = auditoriaConfirmModal.auditoria;
+    if (!target || processingAuditoria) return;
+
+    setProcessingAuditoria(true);
+    const authToken = token || sessionStorage.getItem('token');
+    try {
+      if (auditoriaConfirmModal.tipo === 'reembolsar') {
+        const res = await axios.post(`/api/admin/vinculaciones/${target.id_vinculacion}/reembolsar`, {}, {
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+        toast.success(res.data?.message || 'Comisión reembolsada correctamente.');
+      } else {
+        await axios.patch(`/api/users/${target.cliente_id_usuario}/estado`, {
+          estado_activo: 0
+        }, {
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+        toast.success('Cuenta del cliente suspendida correctamente.');
+      }
+      setAuditoriaConfirmModal({ isOpen: false, tipo: 'reembolsar', auditoria: null });
+      await Promise.all([fetchAuditorias(true), fetchUsers(true), fetchReportes(true)]);
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || 'Error al procesar la acción de auditoría.');
+    } finally {
+      setProcessingAuditoria(false);
+    }
+  };
+
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
     try {
       await Promise.all([
         fetchUsers(false),
         fetchCredenciales(false),
+        fetchAuditorias(false),
         fetchReportes(false),
         activeTabRef.current !== 'configuracion' ? fetchConfig(false) : Promise.resolve()
       ]);
@@ -288,8 +339,9 @@ export const DashboardAdmin = () => {
     fetchUsers(false);
     fetchConfig(false);
     fetchCredenciales(false);
+    fetchAuditorias(false);
     fetchReportes(false);
-  }, [token, fetchUsers, fetchConfig, fetchCredenciales, fetchReportes]);
+  }, [token, fetchUsers, fetchConfig, fetchCredenciales, fetchAuditorias, fetchReportes]);
 
   // Refresco automático periódico silencioso + al volver al foco de la ventana
   useEffect(() => {
@@ -299,6 +351,7 @@ export const DashboardAdmin = () => {
       if (document.visibilityState === 'hidden') return;
       fetchUsers(true);
       fetchCredenciales(true);
+      fetchAuditorias(true);
       fetchReportes(true);
       if (activeTabRef.current !== 'configuracion') {
         fetchConfig(true);
@@ -321,7 +374,7 @@ export const DashboardAdmin = () => {
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [token, fetchUsers, fetchCredenciales, fetchReportes, fetchConfig]);
+  }, [token, fetchUsers, fetchCredenciales, fetchAuditorias, fetchReportes, fetchConfig]);
 
   const handleValidarCredencial = async (id: number, estado: string, tipoDocumentoActualizado?: string) => {
     try {
@@ -419,20 +472,26 @@ export const DashboardAdmin = () => {
 
   const submitEditUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingUser.nombres?.trim() || !editingUser.apellidos?.trim()) {
+      toast.error('Por favor, completa los nombres y apellidos del usuario.');
+      return;
+    }
     try {
       await axios.put(`/api/users/${editingUser.id_usuario}`, {
-        nombres: editingUser.nombres,
-        apellidos: editingUser.apellidos,
+        nombres: editingUser.nombres.trim(),
+        apellidos: editingUser.apellidos.trim(),
         telefono: editingUser.telefono,
         direccion: editingUser.direccion,
         rol: editingUser.rol
       }, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      toast.success('Usuario actualizado correctamente');
       setShowEditModal(false);
       fetchUsers();
     } catch (error) {
       console.error('Error al editar usuario:', error);
+      toast.error('Error al actualizar el usuario');
     }
   };
 
@@ -454,7 +513,7 @@ export const DashboardAdmin = () => {
     doc.setTextColor(200, 200, 200);
     doc.text('Reporte de Rendimiento y Sostenibilidad Financiera', 105, 30, { align: 'center' });
     doc.setFontSize(9);
-    doc.text(`Emisión: ${new Date().toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}`, 105, 36, { align: 'center' });
+    doc.text(`Emisión: ${formatDateTime(new Date())}`, 105, 36, { align: 'center' });
 
     // Reset styles
     doc.setTextColor(0, 0, 0);
@@ -517,7 +576,7 @@ export const DashboardAdmin = () => {
       sumaComisiones += comisionCalculada;
       return [
         (idx + 1).toString(),
-        new Date(t.fecha).toLocaleString('es-BO', { timeZone: 'America/La_Paz' }),
+        formatDateTime(t.fecha),
         `${t.prestador}`,
         `${t.prestador_especialidad || 'Especialista'}`,
         `Bs. ${t.monto}`,
@@ -639,7 +698,7 @@ export const DashboardAdmin = () => {
                             className="w-full max-w-[40px] bg-gradient-to-t from-indigo-600 to-cyan-400 rounded-t-md hover:opacity-80 transition-opacity" 
                             style={{ height: `${heightPercent}%`, minHeight: '8px' }}
                           ></div>
-                          <span className="text-xs text-slate-400 mt-2 truncate w-full text-center">{new Date(d.fecha).toLocaleDateString('es-BO', { timeZone: 'America/La_Paz', day: '2-digit', month: '2-digit' })}</span>
+                          <span className="text-xs text-slate-400 mt-2 truncate w-full text-center">{formatDayMonth(d.fecha)}</span>
                         </div>
                       );
                     })
@@ -699,7 +758,7 @@ export const DashboardAdmin = () => {
                     {(reportes.transacciones || []).map((t: any, idx: number) => (
                       <tr key={idx} className="hover:bg-slate-800/30 transition-colors">
                         <td className="p-4 text-textSecondary text-xs">{idx + 1}</td>
-                        <td className="p-4 text-textSecondary text-xs">{new Date(t.fecha).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}</td>
+                        <td className="p-4 text-textSecondary text-xs">{formatDateTime(t.fecha)}</td>
                         <td className="p-4 text-white font-medium">
                           {t.prestador}
                           <div className="text-xs text-textSecondary font-normal">{t.prestador_especialidad}</div>
@@ -871,7 +930,7 @@ export const DashboardAdmin = () => {
                     <span className="text-xs bg-amber-500/20 text-amber-300 px-2 py-1 rounded-md font-medium">
                       PENDIENTE
                     </span>
-                    <span className="text-xs text-textSecondary">{new Date(cred.fecha_subida).toLocaleDateString()}</span>
+                    <span className="text-xs text-textSecondary">{formatDateShort(cred.fecha_subida)}</span>
                   </div>
                   <h3 className="text-white font-medium text-lg">{cred.nombres} {cred.apellidos}</h3>
                   <p className="text-xs text-textSecondary mb-2">{cred.email}</p>
@@ -909,6 +968,129 @@ export const DashboardAdmin = () => {
                 </div>
               ))}
             </div>
+          </div>
+        );
+      case 'auditoria':
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-bold text-white">Auditoría de Cierres</h2>
+                <p className="text-sm text-textSecondary mt-1">Revisa servicios reportados como no completados, verifica evidencias y gestiona reembolsos o sanciones.</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={isRefreshing}
+                className="bg-primary/20 hover:bg-primary/30 text-primary text-sm font-medium py-2 px-4 rounded-xl border border-primary/30 flex items-center gap-2 transition-colors"
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} /> Actualizar
+              </button>
+            </div>
+
+            {auditorias.length === 0 ? (
+              <div className="text-center text-textSecondary p-12 border border-slate-700 rounded-2xl bg-slate-800/20">
+                <ShieldAlert className="h-10 w-10 mx-auto mb-2 opacity-50" />
+                No existen cierres de servicio con auditoría pendiente o historial registrado.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {auditorias.map((aud: any) => {
+                  const isPending = Number(aud.auditoria_pendiente) === 1;
+                  const isRefunded = Number(aud.comision_reembolsada) === 1;
+                  const isClientSuspended = Number(aud.cliente_estado_activo) === 0;
+                  return (
+                    <div key={aud.id_vinculacion} className={`glass-panel p-6 rounded-2xl border flex flex-col gap-4 ${isPending ? 'border-amber-500/40' : 'border-slate-700/80'}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                            isPending
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          }`}>
+                            {isPending ? 'PENDIENTE DE AUDITORÍA' : 'AUDITORÍA RESUELTA'}
+                          </span>
+                          <span className="text-xs text-slate-400 font-mono">Vinculación #{aud.id_vinculacion}</span>
+                        </div>
+                        <span className="text-xs text-textSecondary">
+                          {formatDateTime(aud.fecha_cierre_prestador || aud.fecha_vinculacion)}
+                        </span>
+                      </div>
+
+                      <div className="bg-slate-900/60 rounded-xl p-4 border border-slate-800 space-y-2 text-sm">
+                        <div className="flex justify-between gap-2">
+                          <span className="text-textSecondary">Servicio:</span>
+                          <span className="text-white font-medium text-right">{aud.tipo_servicio} • {aud.macrodistrito}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-textSecondary">Prestador:</span>
+                          <span className="text-white font-medium text-right">{aud.prestador_nombres} {aud.prestador_apellidos}</span>
+                        </div>
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="text-textSecondary">Cliente:</span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-white font-medium">{aud.cliente_nombres} {aud.cliente_apellidos}</span>
+                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                              isClientSuspended ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            }`}>
+                              {isClientSuspended ? 'Suspendido' : 'Activo'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex justify-between gap-2 pt-2 border-t border-slate-800">
+                          <span className="text-textSecondary">Valor acordado: <strong className="text-white">Bs. {Number(aud.valor_acordado).toFixed(2)}</strong></span>
+                          <span className="text-textSecondary">Comisión: <strong className="text-amber-400">Bs. {Number(aud.comision_aplicada).toFixed(2)}</strong></span>
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-800/40 border border-slate-700/60 rounded-xl p-3.5">
+                        <p className="text-xs font-semibold text-textSecondary uppercase tracking-wider mb-1">Observación del Prestador</p>
+                        <p className="text-sm text-slate-200 italic">"{aud.observacion_prestador || 'Sin observación registrada.'}"</p>
+                      </div>
+
+                      {aud.evidencia_cierre_url && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDocumentViewer(aud.evidencia_cierre_url)}
+                          className="flex items-center justify-center gap-2 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors text-sm font-medium border border-slate-600/50"
+                        >
+                          <Eye className="h-4 w-4 text-primary" /> Ver / Descargar Evidencia
+                        </button>
+                      )}
+
+                      <div className="flex flex-col sm:flex-row gap-2 mt-auto pt-1">
+                        <button
+                          type="button"
+                          disabled={!isPending || isRefunded}
+                          onClick={() => setAuditoriaConfirmModal({ isOpen: true, tipo: 'reembolsar', auditoria: aud })}
+                          className={`flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors border ${
+                            !isPending || isRefunded
+                              ? 'bg-slate-800/60 border-slate-700 text-slate-500 cursor-not-allowed'
+                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                          }`}
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                          {isRefunded ? 'Comisión Reembolsada' : 'Reembolsar comisión'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isClientSuspended}
+                          onClick={() => setAuditoriaConfirmModal({ isOpen: true, tipo: 'suspender', auditoria: aud })}
+                          className={`flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors border ${
+                            isClientSuspended
+                              ? 'bg-slate-800/60 border-slate-700 text-slate-500 cursor-not-allowed'
+                              : 'bg-red-500/15 hover:bg-red-500/25 border-red-500/40 text-red-300'
+                          }`}
+                        >
+                          <XCircle className="h-4 w-4" />
+                          {isClientSuspended ? 'Cliente Suspendido' : 'Suspender cliente'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         );
       case 'configuracion':
@@ -1039,6 +1221,22 @@ export const DashboardAdmin = () => {
             <span>Credenciales</span>
           </button>
           <button 
+            onClick={() => setActiveTab('auditoria')}
+            className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${
+              activeTab === 'auditoria' ? 'bg-primary/10 text-primary font-medium' : 'text-textSecondary hover:bg-surface hover:text-white'
+            }`}
+          >
+            <span className="flex items-center space-x-3">
+              <ShieldAlert className="h-5 w-5" />
+              <span>Auditoría de Cierres</span>
+            </span>
+            {auditorias.filter(a => Number(a.auditoria_pendiente) === 1).length > 0 && (
+              <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[11px] font-bold px-2 py-0.5 rounded-full">
+                {auditorias.filter(a => Number(a.auditoria_pendiente) === 1).length}
+              </span>
+            )}
+          </button>
+          <button 
             onClick={() => setActiveTab('configuracion')}
             className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-all ${
               activeTab === 'configuracion' ? 'bg-primary/10 text-primary font-medium' : 'text-textSecondary hover:bg-surface hover:text-white'
@@ -1061,7 +1259,7 @@ export const DashboardAdmin = () => {
         {/* Navbar */}
         <header className="h-16 bg-surface/80 backdrop-blur-md border-b border-slate-700 flex items-center justify-between px-6 sticky top-0 z-10">
           <h1 className="text-xl font-semibold text-white capitalize">
-            {activeTab === 'metricas' ? 'Dashboard Principal' : activeTab}
+            {activeTab === 'metricas' ? 'Dashboard Principal' : activeTab === 'auditoria' ? 'Auditoría de Cierres' : activeTab}
           </h1>
           <div className="flex items-center space-x-4 relative">
             <GlobalVoiceAssistant 
@@ -1073,6 +1271,8 @@ export const DashboardAdmin = () => {
                 setActiveTab('metricas');
               } else if (action === 'NAVIGATE_ADMIN_CREDENCIALES') {
                 setActiveTab('credenciales');
+              } else if (action === 'NAVIGATE_ADMIN_AUDITORIA') {
+                setActiveTab('auditoria');
               } else if (action === 'NAVIGATE_ADMIN_CONFIG') {
                 setActiveTab('configuracion');
               }
@@ -1134,6 +1334,12 @@ export const DashboardAdmin = () => {
             className={`flex-1 py-2 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${activeTab === 'credenciales' ? 'bg-primary text-white shadow-md' : 'text-textSecondary hover:bg-slate-800'}`}
           >
             Credenciales
+          </button>
+          <button 
+            onClick={() => setActiveTab('auditoria')} 
+            className={`flex-1 py-2 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${activeTab === 'auditoria' ? 'bg-primary text-white shadow-md' : 'text-textSecondary hover:bg-slate-800'}`}
+          >
+            Auditoría
           </button>
           <button 
             onClick={() => setActiveTab('configuracion')} 
@@ -1293,7 +1499,7 @@ export const DashboardAdmin = () => {
             </button>
             <h2 className="text-2xl font-bold text-white mb-6">Editar Usuario</h2>
             
-            <form onSubmit={submitEditUser} className="space-y-4">
+            <form onSubmit={submitEditUser} noValidate className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm text-textSecondary mb-1">Nombres</label>
@@ -1344,9 +1550,20 @@ export const DashboardAdmin = () => {
               <h2 className="text-xl font-bold text-white flex items-center gap-2">
                 <FileText className="h-5 w-5 text-primary" /> Visor de Documento Seguro
               </h2>
-              <button onClick={handleCloseDocumentViewer} className="text-textSecondary hover:text-white transition-colors bg-slate-800 p-2 rounded-lg">
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {documentViewer.url && (
+                  <a
+                    href={documentViewer.url}
+                    download={documentViewer.filename || 'evidencia'}
+                    className="text-xs font-medium text-primary hover:text-white bg-primary/15 hover:bg-primary/30 border border-primary/30 px-3 py-2 rounded-lg flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="h-4 w-4" /> Descargar
+                  </a>
+                )}
+                <button onClick={handleCloseDocumentViewer} className="text-textSecondary hover:text-white transition-colors bg-slate-800 p-2 rounded-lg">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
             
             <div className="flex-1 p-4 bg-slate-900/50 flex items-center justify-center overflow-auto">
@@ -1446,7 +1663,7 @@ export const DashboardAdmin = () => {
                     <span className="text-textSecondary text-xs block mb-0.5">Fecha de Registro</span>
                     <span className="text-white font-medium">
                       {inspectingUser.fecha_registro 
-                        ? new Date(inspectingUser.fecha_registro).toLocaleDateString('es-BO', { day: '2-digit', month: 'short', year: 'numeric' })
+                        ? formatDateShort(inspectingUser.fecha_registro, 'Reciente')
                         : 'Reciente'}
                     </span>
                   </div>
@@ -1625,6 +1842,51 @@ export const DashboardAdmin = () => {
         </div>
       )}
 
+      {/* Modal de Confirmación de Auditoría de Cierres */}
+      {auditoriaConfirmModal.isOpen && auditoriaConfirmModal.auditoria && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-surface border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl animate-in zoom-in-95 duration-200">
+            <h3 className="text-xl font-bold text-white mb-2">
+              {auditoriaConfirmModal.tipo === 'reembolsar' ? '¿Reembolsar comisión?' : '¿Suspender cuenta del cliente?'}
+            </h3>
+            <p className="text-sm text-textSecondary mb-6 leading-relaxed">
+              {auditoriaConfirmModal.tipo === 'reembolsar' ? (
+                <>
+                  Se acreditará <strong className="text-emerald-400">Bs. {Number(auditoriaConfirmModal.auditoria.comision_aplicada).toFixed(2)}</strong> al monedero de{' '}
+                  <strong className="text-white">{auditoriaConfirmModal.auditoria.prestador_nombres} {auditoriaConfirmModal.auditoria.prestador_apellidos}</strong> y la auditoría quedará resuelta.
+                </>
+              ) : (
+                <>
+                  ¿Está seguro de que desea <strong className="text-red-400">suspender</strong> la cuenta de{' '}
+                  <strong className="text-white">{auditoriaConfirmModal.auditoria.cliente_nombres} {auditoriaConfirmModal.auditoria.cliente_apellidos}</strong>?
+                </>
+              )}
+            </p>
+            <div className="flex gap-3 justify-end">
+              <button
+                type="button"
+                disabled={processingAuditoria}
+                onClick={() => setAuditoriaConfirmModal({ isOpen: false, tipo: 'reembolsar', auditoria: null })}
+                className="py-2.5 px-4 rounded-xl font-medium text-textSecondary hover:bg-slate-800 transition-colors border border-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={processingAuditoria}
+                onClick={handleConfirmAuditoriaAction}
+                className={`py-2.5 px-5 rounded-xl font-medium transition-all ${
+                  auditoriaConfirmModal.tipo === 'reembolsar'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/30'
+                    : 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
+                }`}
+              >
+                {processingAuditoria ? 'Procesando...' : 'Confirmar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

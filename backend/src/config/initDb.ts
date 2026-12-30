@@ -42,6 +42,33 @@ export const ensureDatabaseSchema = async () => {
         }
       }
 
+      // Bloque 2: Columnas de cierre y auditoría en vinculaciones
+      const [vincCols] = await connection.query<RowDataPacket[]>("SHOW COLUMNS FROM vinculaciones LIKE 'observacion_prestador'");
+      if (vincCols.length === 0) {
+        console.log('[AutoMigrate] Añadiendo columnas de cierre y auditoría a vinculaciones...');
+        await connection.query(`ALTER TABLE vinculaciones
+          ADD COLUMN observacion_prestador TEXT NULL,
+          ADD COLUMN evidencia_cierre_url VARCHAR(255) NULL,
+          ADD COLUMN fecha_cierre_prestador TIMESTAMP NULL,
+          ADD COLUMN auditoria_pendiente TINYINT(1) NOT NULL DEFAULT 0,
+          ADD COLUMN fecha_resolucion_auditoria TIMESTAMP NULL
+        `);
+        console.log('[AutoMigrate] Columnas de cierre añadidas a vinculaciones.');
+      }
+
+      // Bloque 2: Ampliar tipo_transaccion en transacciones para incluir DEVOLUCION_COMISION
+      const [txCols] = await connection.query<RowDataPacket[]>("SHOW COLUMNS FROM transacciones LIKE 'tipo_transaccion'");
+      if (txCols.length > 0) {
+        const txType = String(txCols[0].Type || '');
+        if (!txType.includes('DEVOLUCION_COMISION')) {
+          console.log('[AutoMigrate] Actualizando enum tipo_transaccion en transacciones para incluir DEVOLUCION_COMISION...');
+          await connection.query(`ALTER TABLE transacciones
+            MODIFY COLUMN tipo_transaccion ENUM('DEBITO_COMISION', 'RECARGA_SALDO', 'DEVOLUCION_COMISION') NOT NULL
+          `);
+          console.log('[AutoMigrate] Enum tipo_transaccion actualizado exitosamente.');
+        }
+      }
+
       return;
     }
 

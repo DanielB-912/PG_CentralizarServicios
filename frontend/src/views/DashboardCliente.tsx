@@ -1,9 +1,11 @@
 import { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import { AuthContext } from '../context/AuthContext';
-import { LogOut, Search, MapPin, Map as MapIcon, History, Star, X, Loader2, Send, CheckCircle, UserCircle, Mic, Check, Users, RefreshCw } from 'lucide-react';
+import { LogOut, Search, MapPin, Map as MapIcon, History, Star, X, Loader2, Send, CheckCircle, UserCircle, Mic, Check, Users, RefreshCw, ChevronUp, ChevronDown } from 'lucide-react';
 import { ProfileModal } from '../components/ProfileModal';
 import { TecnicoPublicProfileModal } from '../components/TecnicoPublicProfileModal';
 import { GlobalVoiceAssistant } from '../components/GlobalVoiceAssistant';
+import { VoiceFloatingNotice } from '../components/VoiceFloatingNotice';
+import { formatDateShort } from '../utils/dateFormat';
 import axios from 'axios';
 
 import { toast } from 'react-hot-toast';
@@ -116,6 +118,13 @@ export const DashboardCliente = () => {
   const [verificados, setVerificados] = useState<any[]>([]);
   const [cercanos, setCercanos] = useState<any[]>([]);
   const [showMobileSuggestedDrawer, setShowMobileSuggestedDrawer] = useState(false);
+  const [isSearchPanelMinimized, setIsSearchPanelMinimized] = useState(false);
+
+  useEffect(() => {
+    if (showNewRequestForm === 'expanded' && isMobileVoiceDevice()) {
+      setIsSearchPanelMinimized(true);
+    }
+  }, [showNewRequestForm]);
 
   // Rating Modal
   const [ratingModal, setRatingModal] = useState<{ isOpen: boolean; idVinculacion: number | null; prestadorName: string }>({ isOpen: false, idVinculacion: null, prestadorName: '' });
@@ -420,12 +429,45 @@ export const DashboardCliente = () => {
   };
   const [dictadoState, setDictadoState] = useState<'inactivo' | 'escuchando' | 'analizando'>('inactivo');
   const dictadoStateRef = useRef<'inactivo' | 'escuchando' | 'analizando'>('inactivo');
+  const [voiceNoticeMessage, setVoiceNoticeMessage] = useState<string | null>(null);
+  const voiceNoticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transcriptDictadoRef = useRef<string>('');
   const latestDescripcionRef = useRef<string>('');
   const manualStopDictadoRef = useRef<boolean>(false);
   const recognitionRef = useRef<any>(null);
   const analyzeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const AMBIGUO_DICTADO_MSG = "No logré identificar el servicio o problema. Por favor repite brindando más detalles de lo que necesitas.";
+  const NO_DISPONIBLE_DICTADO_MSG = "Esa categoría de servicio no está disponible actualmente. Por favor intenta con otro rubro técnico o profesional.";
+
+  const speakAndShowVoiceNotice = (messageText: string, speakAudio = true) => {
+    setVoiceNoticeMessage(messageText);
+    if (voiceNoticeTimeoutRef.current) clearTimeout(voiceNoticeTimeoutRef.current);
+
+    if (speakAudio && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(messageText);
+        utterance.lang = 'es-BO';
+        const clearNotice = () => {
+          if (voiceNoticeTimeoutRef.current) clearTimeout(voiceNoticeTimeoutRef.current);
+          setVoiceNoticeMessage(null);
+        };
+        voiceNoticeTimeoutRef.current = setTimeout(clearNotice, 10000);
+        utterance.onend = clearNotice;
+        utterance.onerror = clearNotice;
+        window.speechSynthesis.speak(utterance);
+        return;
+      } catch (err) {
+        console.warn('SpeechSynthesis error:', err);
+      }
+    }
+
+    voiceNoticeTimeoutRef.current = setTimeout(() => {
+      setVoiceNoticeMessage(null);
+    }, 6000);
+  };
 
   useEffect(() => {
     latestDescripcionRef.current = requestForm.descripcion;
@@ -436,42 +478,52 @@ export const DashboardCliente = () => {
     setDictadoState(s);
   };
 
-  const procesarInferenciaSemantica = async (texto: string) => {
-    if (!texto || texto.trim().length < 4) {
+  const procesarInferenciaSemantica = async (texto: string, source: 'dictado' | 'typing' = 'dictado') => {
+    const cleanText = texto ? texto.trim() : '';
+    if (!cleanText || (source === 'typing' && cleanText.length < 4)) {
+      if (source === 'dictado') {
+        speakAndShowVoiceNotice(AMBIGUO_DICTADO_MSG, true);
+      }
       updateDictadoState('inactivo');
       return;
     }
     updateDictadoState('analizando');
     try {
       const authToken = token || sessionStorage.getItem('token');
-      const res = await axios.post('/api/ai/intent', { prompt: texto, userRole: 'CLIENTE' }, {
+      const res = await axios.post('/api/ai/intent', { prompt: cleanText, userRole: 'CLIENTE' }, {
         headers: { Authorization: `Bearer ${authToken}` }
       });
       if (res.data) {
-        const { categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
+        const { action, intent, categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
         const msg = mensaje || spokenResponse;
 
-        // Escenario A (NO_DISPONIBLE) o Escenario B (AMBIGUO)
-        if (categoria === 'NO_DISPONIBLE' || categoriaInferida === 'NO_DISPONIBLE' || categoria === 'AMBIGUO' || categoriaInferida === 'AMBIGUO') {
-          // 1. No intentar llenar los campos del formulario
-          // 2. Reproducir el mensaje recibido usando síntesis de voz nativa
-          if (msg && 'speechSynthesis' in window) {
-            try {
-              window.speechSynthesis.cancel();
-              const utterance = new SpeechSynthesisUtterance(msg);
-              utterance.lang = 'es-BO';
-              window.speechSynthesis.speak(utterance);
-            } catch (err) {
-              console.warn('SpeechSynthesis error:', err);
-            }
+        const isUnserviceable = categoria === 'NO_DISPONIBLE' || categoriaInferida === 'NO_DISPONIBLE' || action === 'NO_DISPONIBLE';
+        const isAmbiguous =
+          categoria === 'AMBIGUO' ||
+          categoriaInferida === 'AMBIGUO' ||
+          action === 'AMBIGUO' ||
+          intent === 'AMBIGUO' ||
+          action === 'UNKNOWN' ||
+          intent === 'UNKNOWN' ||
+          (source === 'dictado' && (!categoriaInferida || categoriaInferida === 'null'));
+
+        if (isUnserviceable) {
+          speakAndShowVoiceNotice(msg || NO_DISPONIBLE_DICTADO_MSG, true);
+          return;
+        }
+
+        if (isAmbiguous) {
+          if (source === 'dictado') {
+            speakAndShowVoiceNotice(AMBIGUO_DICTADO_MSG, true);
           }
-          // 3. Mostrar el mensaje en la interfaz
-          toast.error(msg || 'No se pudo clasificar su solicitud. Intente de nuevo con más detalles.', { duration: 6000 });
           return;
         }
 
         // Abrir modal si no está abierto
         setShowNewRequestForm('expanded');
+        if (isMobileVoiceDevice()) {
+          setIsSearchPanelMinimized(true);
+        }
 
         // Si la IA sintetizó una categoría válida del catálogo, REEMPLAZARla de inmediato
         if (categoriaInferida) {
@@ -503,7 +555,7 @@ export const DashboardCliente = () => {
     if (analyzeTimeoutRef.current) clearTimeout(analyzeTimeoutRef.current);
     
     analyzeTimeoutRef.current = setTimeout(() => {
-      procesarInferenciaSemantica(text);
+      procesarInferenciaSemantica(text, 'typing');
     }, 700);
   };
 
@@ -545,7 +597,7 @@ export const DashboardCliente = () => {
                 recognition.stop();
               } catch {}
               updateDictadoState('analizando');
-              await procesarInferenciaSemanticaRef.current(cleanTranscript);
+              await procesarInferenciaSemanticaRef.current(cleanTranscript, 'dictado');
             }
           }, 1200); // 1.2 segundos de pausa natural antes de procesar y detener
         }
@@ -554,6 +606,11 @@ export const DashboardCliente = () => {
       recognition.onerror = (event: any) => {
         console.error('Error de reconocimiento de voz', event);
         if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+        if (event.error === 'no-speech' && dictadoStateRef.current === 'escuchando' && !manualStopDictadoRef.current) {
+          speakAndShowVoiceNotice(AMBIGUO_DICTADO_MSG, true);
+          updateDictadoState('inactivo');
+          return;
+        }
         if (dictadoStateRef.current !== 'analizando' && !manualStopDictadoRef.current) {
           updateDictadoState('inactivo');
         }
@@ -566,11 +623,12 @@ export const DashboardCliente = () => {
           return;
         }
         if (dictadoStateRef.current === 'escuchando') {
-          const textToProcess = transcriptDictadoRef.current.trim() || latestDescripcionRef.current.trim();
-          if (textToProcess.length >= 4) {
+          const textToProcess = transcriptDictadoRef.current.trim();
+          if (textToProcess.length > 0) {
             updateDictadoState('analizando');
-            await procesarInferenciaSemanticaRef.current(textToProcess);
+            await procesarInferenciaSemanticaRef.current(textToProcess, 'dictado');
           } else {
+            speakAndShowVoiceNotice(AMBIGUO_DICTADO_MSG, true);
             updateDictadoState('inactivo');
           }
         }
@@ -579,6 +637,7 @@ export const DashboardCliente = () => {
       recognitionRef.current = recognition;
       return () => {
         if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+        if (voiceNoticeTimeoutRef.current) clearTimeout(voiceNoticeTimeoutRef.current);
         try {
           recognition.abort();
         } catch {}
@@ -586,13 +645,17 @@ export const DashboardCliente = () => {
     }
   }, []);
 
-  const toggleListen = () => {
+  const toggleListen = (fromRequestModal = false) => {
     if (dictadoStateRef.current === 'analizando') return;
 
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
       toast.error("Para usar comandos de voz en el móvil, accede mediante HTTPS y acepta los permisos de micrófono.");
       return;
+    }
+
+    if (fromRequestModal && isMobileVoiceDevice()) {
+      setIsSearchPanelMinimized(true);
     }
 
     if (dictadoStateRef.current === 'escuchando') {
@@ -610,23 +673,24 @@ export const DashboardCliente = () => {
         try {
           recognitionRef.current?.stop();
         } catch {}
-        const textToProcess = transcriptDictadoRef.current.trim() || latestDescripcionRef.current.trim();
-        if (textToProcess.length >= 4) {
+        const textToProcess = transcriptDictadoRef.current.trim();
+        if (textToProcess.length > 0) {
           updateDictadoState('analizando');
-          procesarInferenciaSemantica(textToProcess);
+          procesarInferenciaSemantica(textToProcess, 'dictado');
         } else {
-          transcriptDictadoRef.current = '';
+          speakAndShowVoiceNotice(AMBIGUO_DICTADO_MSG, true);
           updateDictadoState('inactivo');
         }
       } else {
         try {
           recognitionRef.current?.stop();
         } catch {}
-        const textToProcess = transcriptDictadoRef.current.trim() || latestDescripcionRef.current.trim();
-        if (textToProcess.length >= 4) {
+        const textToProcess = transcriptDictadoRef.current.trim();
+        if (textToProcess.length > 0) {
           updateDictadoState('analizando');
-          procesarInferenciaSemantica(textToProcess);
+          procesarInferenciaSemantica(textToProcess, 'dictado');
         } else {
+          speakAndShowVoiceNotice(AMBIGUO_DICTADO_MSG, true);
           updateDictadoState('inactivo');
         }
       }
@@ -640,6 +704,7 @@ export const DashboardCliente = () => {
       if (recognitionRef.current) {
         try {
           manualStopDictadoRef.current = false;
+          setVoiceNoticeMessage(null);
           transcriptDictadoRef.current = '';
           recognitionRef.current.start();
           updateDictadoState('escuchando');
@@ -656,6 +721,23 @@ export const DashboardCliente = () => {
 
   const handleSendRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedCategory || !selectedCategory.trim()) {
+      toast.error("Por favor, selecciona o ingresa una categoría del servicio.");
+      return;
+    }
+    if (!requestForm.descripcion.trim()) {
+      toast.error("Por favor, describe el problema o trabajo requerido.");
+      return;
+    }
+    const presupuestoNum = Number(requestForm.presupuesto);
+    if (!requestForm.presupuesto || Number.isNaN(presupuestoNum) || presupuestoNum <= 0) {
+      toast.error("Por favor, ingresa un presupuesto estimado válido mayor a 0 Bs.");
+      return;
+    }
+    if (!requestForm.direccion.trim()) {
+      toast.error("Por favor, ingresa una dirección o referencia para el servicio.");
+      return;
+    }
     if (!selectedPosition) {
       toast.error("Por favor selecciona una ubicación en el mapa haciendo clic o usa tu ubicación actual.");
       return;
@@ -706,65 +788,114 @@ export const DashboardCliente = () => {
       case 'mapa':
         return (
           <div className="flex-1 flex flex-col sm:flex-row overflow-hidden relative">
-            {/* Panel Buscador: en móvil tarjeta flotante compacta arriba, en desktop panel lateral w-96 */}
+            {/* Panel Buscador: en móvil tarjeta flotante colapsable arriba, en desktop panel lateral w-96 siempre expandido */}
             <div className="absolute top-3 left-3 right-3 z-20 bg-surface/95 backdrop-blur-md p-3.5 rounded-2xl border border-slate-700 shadow-xl sm:relative sm:inset-auto sm:w-96 sm:max-h-none sm:p-6 sm:rounded-none sm:border-r sm:border-t-0 sm:border-l-0 sm:border-b-0 sm:bg-surface sm:shadow-2xl sm:flex sm:flex-col sm:shrink-0 sm:overflow-y-auto">
-              <div className="flex items-center justify-between mb-2 sm:mb-6">
-                <h2 className="text-base sm:text-2xl font-bold text-white">¿Qué necesitas hoy?</h2>
-                <button
-                  type="button"
-                  onClick={() => setShowMobileSuggestedDrawer(true)}
-                  className="sm:hidden flex items-center gap-1.5 bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 rounded-xl text-xs font-semibold shadow-sm transition-all"
-                  title="Ver técnicos sugeridos"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  <span>Sugeridos ({tecnicosSugeridos.length})</span>
-                </button>
-              </div>
+              {/* Vista compacta colapsada solo en móvil (< sm) */}
+              {isSearchPanelMinimized && (
+                <div className="flex sm:hidden items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSearchPanelMinimized(false)}
+                    className="flex-1 min-w-0 flex items-center gap-2 text-left bg-slate-900/80 hover:bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 transition-colors"
+                  >
+                    <Search className="h-4 w-4 text-primary shrink-0" />
+                    <span className="text-xs font-medium text-white truncate">
+                      {selectedCategory || requestForm.descripcion.trim() || 'Buscar servicio'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileSuggestedDrawer(true)}
+                    className="flex items-center gap-1 bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition-all"
+                    title="Ver técnicos sugeridos"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>{tecnicosSugeridos.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsSearchPanelMinimized(false)}
+                    className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600/70 px-2.5 py-2 rounded-xl text-xs font-medium shrink-0 transition-colors"
+                    title="Expandir buscador"
+                    aria-label="Expandir buscador"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                    <span>Expandir</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Contenido completo: visible en escritorio siempre, y en móvil cuando no está minimizado */}
+              <div className={isSearchPanelMinimized ? 'hidden sm:flex sm:flex-col sm:flex-1 sm:min-h-0' : 'flex flex-col flex-1 min-h-0'}>
+                <div className="flex items-center justify-between gap-2 mb-2 sm:mb-6">
+                  <h2 className="text-base sm:text-2xl font-bold text-white">¿Qué necesitas hoy?</h2>
+                  <div className="flex items-center gap-1.5 sm:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileSuggestedDrawer(true)}
+                      className="flex items-center gap-1.5 bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 rounded-xl text-xs font-semibold shadow-sm transition-all"
+                      title="Ver técnicos sugeridos"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>Sugeridos ({tecnicosSugeridos.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsSearchPanelMinimized(true)}
+                      className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600/70 px-2 py-1 rounded-xl text-xs font-medium transition-colors"
+                      title="Minimizar buscador"
+                      aria-label="Minimizar buscador"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               
-              <div className="relative mb-2 sm:mb-4">
-                <Search className="absolute left-3 top-2.5 sm:top-3.5 h-4 w-4 sm:h-5 sm:w-5 text-textSecondary" />
-                <input 
-                  type="text" 
-                  placeholder="Ej. Plomero, Electricista..."
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl py-2 sm:py-3 pl-9 sm:pl-10 pr-4 text-sm sm:text-base text-white focus:outline-none focus:border-primary transition-colors"
-                  value={requestForm.descripcion}
-                  onChange={(e) => setRequestForm({...requestForm, descripcion: e.target.value})}
-                />
-              </div>
+                <div className="relative mb-2 sm:mb-4">
+                  <Search className="absolute left-3 top-2.5 sm:top-3.5 h-4 w-4 sm:h-5 sm:w-5 text-textSecondary" />
+                  <input 
+                    type="text" 
+                    placeholder="Ej. Plomero, Electricista..."
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl py-2 sm:py-3 pl-9 sm:pl-10 pr-4 text-sm sm:text-base text-white focus:outline-none focus:border-primary transition-colors"
+                    value={requestForm.descripcion}
+                    onChange={(e) => setRequestForm({...requestForm, descripcion: e.target.value})}
+                  />
+                </div>
 
-              <div className="mb-0 sm:mb-6 flex gap-2">
-                <button
-                  onClick={toggleListen}
-                  disabled={dictadoState === 'analizando'}
-                  className={`flex-1 py-2 sm:py-3 rounded-xl font-medium text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
-                    dictadoState === 'escuchando'
-                      ? 'bg-red-500/20 text-red-400 border border-red-500/50 animate-pulse ring-2 ring-red-500/20'
-                      : dictadoState === 'analizando'
-                      ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 cursor-not-allowed opacity-90'
-                      : 'bg-primary hover:bg-indigo-600 text-white'
-                  }`}
-                >
-                  {dictadoState === 'escuchando' ? (
-                    <>
-                      <span className="h-2 w-2 rounded-full bg-red-500 animate-ping" />
-                      <Mic className="h-4 w-4 sm:h-5 sm:w-5 text-red-400" />
-                      <span>Escuchando...</span>
-                    </>
-                  ) : dictadoState === 'analizando' ? (
-                    <>
-                      <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-indigo-300" />
-                      <span>Analizando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-4 w-4 sm:h-5 sm:w-5" />
-                      <span>Dictar Solicitud</span>
-                    </>
-                  )}
-                </button>
-              </div>
+                <div className="mb-0 sm:mb-6 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleListen(false)}
+                    disabled={dictadoState === 'analizando'}
+                    className={`flex-1 py-2 sm:py-3 rounded-xl font-medium text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
+                      dictadoState === 'escuchando'
+                        ? 'bg-red-500/20 text-red-400 border border-red-500/50 animate-pulse ring-2 ring-red-500/20'
+                        : dictadoState === 'analizando'
+                        ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 cursor-not-allowed opacity-90'
+                        : 'bg-primary hover:bg-indigo-600 text-white'
+                    }`}
+                  >
+                    {dictadoState === 'escuchando' ? (
+                      <>
+                        <span className="h-2 w-2 rounded-full bg-red-500 animate-ping" />
+                        <Mic className="h-4 w-4 sm:h-5 sm:w-5 text-red-400" />
+                        <span>Escuchando...</span>
+                      </>
+                    ) : dictadoState === 'analizando' ? (
+                      <>
+                        <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-indigo-300" />
+                        <span>Analizando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-4 w-4 sm:h-5 sm:w-5" />
+                        <span>Dictar Solicitud</span>
+                      </>
+                    )}
+                  </button>
+                </div>
 
-              <div className="hidden sm:block space-y-3 flex-1 overflow-y-auto pr-2 custom-scrollbar">
+                <div className="hidden sm:block space-y-3 flex-1 overflow-y-auto pr-2 custom-scrollbar">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-sm font-bold text-textSecondary uppercase tracking-wider">Técnicos Sugeridos ({tecnicosSugeridos.length})</h3>
                   <button
@@ -828,6 +959,7 @@ export const DashboardCliente = () => {
                 )) : (
                   <p className="text-sm text-textSecondary text-center py-4">No hay técnicos sugeridos en tu zona actual.</p>
                 )}
+                </div>
               </div>
             </div>
 
@@ -942,7 +1074,7 @@ export const DashboardCliente = () => {
                               <Star key={j} className={`h-3 w-3 ${j < r.rating ? 'fill-amber-400' : 'text-slate-600'}`} />
                             ))}
                           </div>
-                          <span className="text-[10px] text-textSecondary">{r.fecha}</span>
+                          <span className="text-[10px] text-textSecondary">{formatDateShort(r.fecha)}</span>
                         </div>
                         <p className="text-white/80 text-sm italic">"{r.comentario}"</p>
                       </div>
@@ -993,7 +1125,7 @@ export const DashboardCliente = () => {
                     </div>
                   )}
 
-                  <form onSubmit={handleSendRequest} className="space-y-4">
+                  <form onSubmit={handleSendRequest} noValidate className="space-y-4">
                     <div>
                       <label className="block text-sm text-textSecondary mb-1">Categoría del Servicio</label>
                       <input 
@@ -1021,7 +1153,7 @@ export const DashboardCliente = () => {
                         <label className="block text-sm text-textSecondary">Descripción del problema</label>
                         <button 
                           type="button" 
-                          onClick={toggleListen} 
+                          onClick={() => toggleListen(true)} 
                           disabled={dictadoState === 'analizando'}
                           className={`px-3 py-1 rounded-full text-xs font-medium transition-all flex items-center gap-1.5 ${
                             dictadoState === 'escuchando'
@@ -1145,7 +1277,7 @@ export const DashboardCliente = () => {
                     <div className="flex justify-between items-start mb-4">
                       <div>
                         <h3 className="text-white font-medium text-lg">{sol.tipo_servicio}</h3>
-                        <p className="text-textSecondary text-sm">{sol.descripcion} • {sol.fecha_solicitud.substring(0, 10)}</p>
+                        <p className="text-textSecondary text-sm">{sol.descripcion} • {formatDateShort(sol.fecha_solicitud)}</p>
                       </div>
                       <div className="text-right">
                         <span className={`px-2.5 py-1 text-xs rounded-full font-medium ${
@@ -1170,7 +1302,7 @@ export const DashboardCliente = () => {
                       </button>
                     )}
 
-                    {sol.estado_solicitud === 'VINCULADA' && (
+                    {(sol.estado_solicitud === 'VINCULADA' || sol.estado_solicitud === 'FINALIZADA') && (
                       <div className="mt-4 p-4 rounded-xl border-2 border-emerald-500/50 bg-emerald-900/10 flex flex-col gap-2 shadow-[0_0_15px_rgba(16,185,129,0.1)]">
                         <div className="flex items-center gap-2 text-emerald-400">
                           <CheckCircle className="h-5 w-5" />
@@ -1530,7 +1662,7 @@ export const DashboardCliente = () => {
             
             <p className="text-sm text-textSecondary mb-4">¿Cómo calificarías el trabajo de <strong className="text-white">{ratingModal.prestadorName}</strong>?</p>
             
-            <form onSubmit={handleSubmitRating} className="space-y-4">
+            <form onSubmit={handleSubmitRating} noValidate className="space-y-4">
               <div className="flex justify-center gap-2 mb-4">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
@@ -1670,6 +1802,17 @@ export const DashboardCliente = () => {
           </div>
         </div>
       )}
+
+      <VoiceFloatingNotice
+        message={voiceNoticeMessage}
+        onClose={() => {
+          if (voiceNoticeTimeoutRef.current) clearTimeout(voiceNoticeTimeoutRef.current);
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+          }
+          setVoiceNoticeMessage(null);
+        }}
+      />
     </div>
   );
 };

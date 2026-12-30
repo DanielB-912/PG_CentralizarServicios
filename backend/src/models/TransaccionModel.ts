@@ -5,7 +5,7 @@ export interface Transaccion {
   id_transaccion?: number;
   id_vinculacion?: number;
   id_prestador: number;
-  tipo_transaccion: 'DEBITO_COMISION' | 'RECARGA_SALDO';
+  tipo_transaccion: 'DEBITO_COMISION' | 'RECARGA_SALDO' | 'DEVOLUCION_COMISION';
   monto: number;
   saldo_anterior: number;
   saldo_posterior: number;

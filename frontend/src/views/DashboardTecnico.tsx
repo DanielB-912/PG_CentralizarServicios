@@ -8,6 +8,7 @@ import axios from 'axios';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
+import { formatDateShort } from '../utils/dateFormat';
 
 
 const createCustomIcon = (color: string) => {
@@ -219,6 +220,15 @@ export const DashboardTecnico = () => {
 
   const [activeTab, setActiveTab] = useState<'feed' | 'cotizaciones' | 'resenas'>('feed');
   const [misCotizaciones, setMisCotizaciones] = useState<any[]>([]);
+  const [cierreModal, setCierreModal] = useState<{ isOpen: boolean; idVinculacion: number | null; descripcionServicio: string }>({
+    isOpen: false,
+    idVinculacion: null,
+    descripcionServicio: ''
+  });
+  const [cierreCompletado, setCierreCompletado] = useState<'si' | 'no'>('si');
+  const [cierreObservacion, setCierreObservacion] = useState('');
+  const [cierreEvidenciaFile, setCierreEvidenciaFile] = useState<File | null>(null);
+  const [submittingCierre, setSubmittingCierre] = useState(false);
   const [mapCenter, setMapCenter] = useState<[number, number]>([-17.3895, -66.1568]);
   const [targetMarker, setTargetMarker] = useState<any>(null);
 
@@ -739,6 +749,79 @@ export const DashboardTecnico = () => {
     }
   };
 
+  const handleOpenCierreModal = (idVinculacion: number, descripcionServicio: string) => {
+    setCierreModal({ isOpen: true, idVinculacion, descripcionServicio });
+    setCierreCompletado('si');
+    setCierreObservacion('');
+    setCierreEvidenciaFile(null);
+  };
+
+  const handleSubmitCierre = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cierreModal.idVinculacion) return;
+
+    const completado = cierreCompletado === 'si';
+    if (!completado) {
+      if (!cierreObservacion.trim()) {
+        toast.error('Por favor, describe el motivo por el cual el servicio no se completó.');
+        return;
+      }
+      if (!cierreEvidenciaFile) {
+        toast.error('Debes adjuntar una evidencia (imagen o PDF) cuando el servicio no se completó.');
+        return;
+      }
+    }
+
+    if (cierreEvidenciaFile) {
+      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+      if (!allowedTypes.includes(cierreEvidenciaFile.type)) {
+        toast.error('Formato no válido. Solo se permiten imágenes (JPG, PNG, WEBP) o archivos PDF.');
+        return;
+      }
+      if (cierreEvidenciaFile.size > 10 * 1024 * 1024) {
+        toast.error('El archivo supera el tamaño máximo permitido de 10 MB.');
+        return;
+      }
+    }
+
+    setSubmittingCierre(true);
+    try {
+      const authToken = token || sessionStorage.getItem('token');
+      const formData = new FormData();
+      formData.append('completado', String(completado));
+      if (cierreObservacion.trim()) {
+        formData.append('observacion_prestador', cierreObservacion.trim());
+      }
+      if (cierreEvidenciaFile) {
+        formData.append('evidencia', cierreEvidenciaFile);
+      }
+
+      const res = await fetch(`/api/vinculaciones/${cierreModal.idVinculacion}/cerrar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+        body: formData
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'No se pudo registrar el cierre del servicio.');
+        return;
+      }
+
+      toast.success(data.message || 'Cierre registrado correctamente.');
+      setCierreModal({ isOpen: false, idVinculacion: null, descripcionServicio: '' });
+      setCierreObservacion('');
+      setCierreEvidenciaFile(null);
+      await fetchMisCotizaciones(true);
+      await fetchSaldo(true);
+      fetchFeed(true);
+    } catch (err) {
+      console.error(err);
+      toast.error('Error de conexión al reportar la culminación.');
+    } finally {
+      setSubmittingCierre(false);
+    }
+  };
+
   return (
     <div className="flex flex-col h-screen bg-background">
       {/* Navbar */}
@@ -1194,7 +1277,7 @@ export const DashboardTecnico = () => {
                             <h3 className="text-white font-medium text-lg">Profesional Requerido: {sol.tipo_servicio}</h3>
                             <p className="text-xs text-slate-400">Cliente: {sol.cliente_nombres} {sol.cliente_apellidos}</p>
                           </div>
-                          <span className="bg-slate-700 text-textSecondary text-xs px-2 py-1 rounded-md">{sol.fecha_solicitud?.substring(0, 10) || 'Hoy'}</span>
+                          <span className="bg-slate-700 text-textSecondary text-xs px-2 py-1 rounded-md">{sol.fecha_solicitud ? formatDateShort(sol.fecha_solicitud, 'Hoy') : 'Hoy'}</span>
                         </div>
                         <p className="text-textSecondary text-sm mb-4 line-clamp-2">{sol.descripcion}</p>
 
@@ -1211,7 +1294,7 @@ export const DashboardTecnico = () => {
                         </div>
 
                         {solicitudSeleccionada === sol.id_solicitud ? (
-                          <form onSubmit={enviarOferta} className="bg-slate-900 p-4 rounded-xl space-y-3">
+                          <form onSubmit={enviarOferta} noValidate className="bg-slate-900 p-4 rounded-xl space-y-3">
                             <div className="flex gap-3">
                               <input 
                                 type="number" 
@@ -1299,6 +1382,11 @@ export const DashboardTecnico = () => {
                             }`}>
                               {cotizacion.estado_oferta === 'NO_SELECCIONADA' ? 'TRABAJO ASIGNADO A OTRO PRESTADOR' : cotizacion.estado_oferta}
                             </span>
+                            {(cotizacion.fecha_oferta || cotizacion.fecha_solicitud) && (
+                              <span className="text-xs text-textSecondary">
+                                {formatDateShort(cotizacion.fecha_oferta || cotizacion.fecha_solicitud)}
+                              </span>
+                            )}
                           </div>
 
                           {cotizacion.estado_oferta === 'NO_SELECCIONADA' && (
@@ -1318,22 +1406,52 @@ export const DashboardTecnico = () => {
                                 <p>👤 Cliente: {cotizacion.cliente_nombres} {cotizacion.cliente_apellidos}</p>
                                 <p>📞 Teléfono: +591 {cotizacion.cliente_telefono}</p>
                               </div>
-                              {cotizacion.latitud && cotizacion.longitud && (
-                                <button 
-                                  onClick={() => {
-                                    setMapCenter([parseFloat(cotizacion.latitud), parseFloat(cotizacion.longitud)]);
-                                    setTargetMarker({
-                                      latitud: parseFloat(cotizacion.latitud),
-                                      longitud: parseFloat(cotizacion.longitud),
-                                      direccion: cotizacion.direccion
-                                    });
-                                    setActiveTab('feed');
-                                  }}
-                                  className="mt-2 ml-7 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg py-1.5 px-3 text-xs font-medium w-max transition-colors flex items-center gap-1"
-                                >
-                                  🗺️ Ver Ubicación en el Mapa
-                                </button>
-                              )}
+                              <div className="flex flex-wrap items-center gap-2 ml-7 mt-2">
+                                {cotizacion.latitud && cotizacion.longitud && (
+                                  <button 
+                                    onClick={() => {
+                                      setMapCenter([parseFloat(cotizacion.latitud), parseFloat(cotizacion.longitud)]);
+                                      setTargetMarker({
+                                        latitud: parseFloat(cotizacion.latitud),
+                                        longitud: parseFloat(cotizacion.longitud),
+                                        direccion: cotizacion.direccion
+                                      });
+                                      setActiveTab('feed');
+                                    }}
+                                    className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg py-1.5 px-3 text-xs font-medium w-max transition-colors flex items-center gap-1"
+                                  >
+                                    🗺️ Ver Ubicación en el Mapa
+                                  </button>
+                                )}
+
+                                {cotizacion.id_vinculacion && (!cotizacion.estado_vinculacion || cotizacion.estado_vinculacion === 'ACTIVA') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenCierreModal(cotizacion.id_vinculacion, cotizacion.descripcion || cotizacion.tipo_servicio || 'Servicio')}
+                                    className="bg-primary hover:bg-indigo-600 text-white rounded-lg py-1.5 px-3 text-xs font-semibold w-max transition-colors flex items-center gap-1.5 shadow-md"
+                                  >
+                                    <CheckCircle className="h-3.5 w-3.5" /> Reportar culminación
+                                  </button>
+                                )}
+
+                                {cotizacion.estado_vinculacion === 'COMPLETADA' && (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold">
+                                    ✅ Servicio completado {cotizacion.fecha_cierre_prestador ? `(${formatDateShort(cotizacion.fecha_cierre_prestador)})` : ''}
+                                  </span>
+                                )}
+
+                                {cotizacion.estado_vinculacion === 'CANCELADA' && (
+                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                                    Number(cotizacion.auditoria_pendiente) === 1
+                                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                      : 'bg-slate-700/60 border-slate-600 text-slate-300'
+                                  }`}>
+                                    {Number(cotizacion.auditoria_pendiente) === 1
+                                      ? '⏳ Cierre reportado — en auditoría administrativa'
+                                      : '📋 Cierre revisado por administración'}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           )}
                           <p className="text-white font-medium mb-1">Monto Ofertado: Bs. {cotizacion.monto_ofertado}</p>
@@ -1427,7 +1545,7 @@ export const DashboardTecnico = () => {
                             </div>
                           </div>
                           <span className="text-xs text-textSecondary">
-                            {new Date(resena.fecha).toLocaleDateString()}
+                            {formatDateShort(resena.fecha)}
                           </span>
                         </div>
                         {resena.solicitud_descripcion && (
@@ -1507,7 +1625,7 @@ export const DashboardTecnico = () => {
                   <div className="flex-grow border-t border-slate-700"></div>
                 </div>
 
-                <form onSubmit={handleCustomRechargeSubmit} className="space-y-4">
+                <form onSubmit={handleCustomRechargeSubmit} noValidate className="space-y-4">
                   <div className="relative">
                     <span className="absolute left-4 top-3.5 text-textSecondary font-medium">Bs.</span>
                     <input
@@ -1585,6 +1703,109 @@ export const DashboardTecnico = () => {
                 <p className="text-sm text-textSecondary mt-2">Por favor, espera unos segundos.</p>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Reportar Culminación */}
+      {cierreModal.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+          <div className="bg-surface border border-slate-700 rounded-2xl p-6 w-full max-w-md shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
+            <button
+              type="button"
+              onClick={() => setCierreModal({ isOpen: false, idVinculacion: null, descripcionServicio: '' })}
+              className="absolute top-4 right-4 text-textSecondary hover:text-white transition-colors"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <h2 className="text-xl font-bold text-white mb-1">Reportar culminación</h2>
+            <p className="text-xs text-textSecondary mb-5 line-clamp-2">{cierreModal.descripcionServicio}</p>
+
+            <form onSubmit={handleSubmitCierre} noValidate className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-textSecondary mb-2">¿Se completó el servicio?</label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setCierreCompletado('si')}
+                    className={`py-2.5 px-4 rounded-xl text-sm font-semibold border transition-all ${
+                      cierreCompletado === 'si'
+                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 shadow-md'
+                        : 'bg-slate-800/70 border-slate-700 text-textSecondary hover:text-white'
+                    }`}
+                  >
+                    Sí, completado
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCierreCompletado('no')}
+                    className={`py-2.5 px-4 rounded-xl text-sm font-semibold border transition-all ${
+                      cierreCompletado === 'no'
+                        ? 'bg-rose-500/20 border-rose-500 text-rose-300 shadow-md'
+                        : 'bg-slate-800/70 border-slate-700 text-textSecondary hover:text-white'
+                    }`}
+                  >
+                    No se completó
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-textSecondary mb-1">
+                  Descripción / Observación {cierreCompletado === 'no' ? <span className="text-rose-400">*</span> : <span className="text-xs text-slate-400">(opcional)</span>}
+                </label>
+                <textarea
+                  className="input-field min-h-[85px] resize-none"
+                  placeholder={
+                    cierreCompletado === 'si'
+                      ? 'Detalles finales del trabajo realizado (opcional)...'
+                      : 'Explica por qué no se completó (ej. cliente ausente, canceló en sitio, etc.)...'
+                  }
+                  value={cierreObservacion}
+                  onChange={(e) => setCierreObservacion(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-textSecondary mb-1">
+                  Evidencia (Imagen o PDF) {cierreCompletado === 'no' ? <span className="text-rose-400">*</span> : <span className="text-xs text-slate-400">(respaldo opcional)</span>}
+                </label>
+                <label className="flex items-center justify-center gap-2 w-full py-3 px-4 border-2 border-dashed border-slate-600 hover:border-primary/60 rounded-xl bg-slate-800/40 cursor-pointer transition-colors text-sm text-slate-300">
+                  <UploadCloud className="h-4 w-4 text-primary shrink-0" />
+                  <span className="truncate">
+                    {cierreEvidenciaFile ? cierreEvidenciaFile.name : 'Seleccionar imagen (JPG/PNG/WEBP) o PDF'}
+                  </span>
+                  <input
+                    type="file"
+                    className="hidden"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setCierreEvidenciaFile(file);
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCierreModal({ isOpen: false, idVinculacion: null, descripcionServicio: '' })}
+                  className="btn-secondary flex-1 py-2.5"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingCierre}
+                  className="btn-primary flex-1 py-2.5 flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {submittingCierre ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                  {submittingCierre ? 'Enviando...' : 'Confirmar cierre'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

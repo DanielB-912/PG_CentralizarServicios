@@ -104,10 +104,10 @@ export class PrestadorModel {
       SELECT p.id_prestador, p.especialidad, p.descripcion_profesional, p.macrodistrito, 
              p.lat_cobertura, p.lng_cobertura, p.radio_cobertura,
              u.nombres, u.apellidos, u.foto_url, u.telefono,
-             (SELECT COUNT(*) FROM vinculaciones v WHERE v.id_prestador = p.id_prestador) as trabajos_realizados,
+             (SELECT COUNT(*) FROM vinculaciones v WHERE v.id_prestador = p.id_prestador AND v.estado_vinculacion = 'COMPLETADA') as trabajos_realizados,
              (SELECT AVG(c.puntuacion) FROM calificaciones c 
               INNER JOIN vinculaciones v ON c.id_vinculacion = v.id_vinculacion 
-              WHERE v.id_prestador = p.id_prestador) as calificacion_promedio,
+              WHERE v.id_prestador = p.id_prestador AND v.estado_vinculacion = 'COMPLETADA') as calificacion_promedio,
              (SELECT JSON_ARRAYAGG(documento_url) FROM credenciales cr WHERE cr.id_usuario = p.id_usuario AND cr.estado_validacion = 'APROBADO') as documentos
       FROM prestadores p
       INNER JOIN usuarios u ON p.id_usuario = u.id_usuario
@@ -174,10 +174,10 @@ export class PrestadorModel {
       SELECT p.id_prestador, p.especialidad, p.descripcion_profesional, p.macrodistrito, 
              p.lat_cobertura, p.lng_cobertura, p.radio_cobertura,
              u.nombres, u.apellidos, u.foto_url, u.telefono,
-             (SELECT COUNT(*) FROM vinculaciones v WHERE v.id_prestador = p.id_prestador) as trabajos_realizados,
+             (SELECT COUNT(*) FROM vinculaciones v WHERE v.id_prestador = p.id_prestador AND v.estado_vinculacion = 'COMPLETADA') as trabajos_realizados,
              (SELECT AVG(c.puntuacion) FROM calificaciones c 
               INNER JOIN vinculaciones v ON c.id_vinculacion = v.id_vinculacion 
-              WHERE v.id_prestador = p.id_prestador) as calificacion_promedio,
+              WHERE v.id_prestador = p.id_prestador AND v.estado_vinculacion = 'COMPLETADA') as calificacion_promedio,
              (SELECT JSON_ARRAYAGG(documento_url) FROM credenciales cr WHERE cr.id_usuario = p.id_usuario AND cr.estado_validacion = 'APROBADO') as documentos,
     `;
 
@@ -246,10 +246,10 @@ export class PrestadorModel {
       SELECT p.id_prestador, p.especialidad, p.descripcion_profesional, p.macrodistrito, 
              p.disponibilidad_horaria, p.zona_cobertura, p.lat_cobertura, p.lng_cobertura, p.radio_cobertura,
              u.nombres, u.apellidos, u.foto_url, u.telefono, u.rol,
-             (SELECT COUNT(*) FROM vinculaciones v WHERE v.id_prestador = p.id_prestador) as trabajos_realizados,
+             (SELECT COUNT(*) FROM vinculaciones v WHERE v.id_prestador = p.id_prestador AND v.estado_vinculacion = 'COMPLETADA') as trabajos_realizados,
              (SELECT AVG(c.puntuacion) FROM calificaciones c 
               INNER JOIN vinculaciones v ON c.id_vinculacion = v.id_vinculacion 
-              WHERE v.id_prestador = p.id_prestador) as calificacion_promedio,
+              WHERE v.id_prestador = p.id_prestador AND v.estado_vinculacion = 'COMPLETADA') as calificacion_promedio,
              (SELECT JSON_ARRAYAGG(JSON_OBJECT('tipo_documento', cr.tipo_documento, 'documento_url', cr.documento_url)) FROM credenciales cr WHERE cr.id_usuario = p.id_usuario AND cr.estado_validacion = 'APROBADO') as documentos
       FROM prestadores p
       INNER JOIN usuarios u ON p.id_usuario = u.id_usuario

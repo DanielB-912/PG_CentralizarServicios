@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, useContext } from 'react';
-import { Mic, Volume2, X, Loader2 } from 'lucide-react';
+import { Mic, Loader2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import axios from 'axios';
 import { AuthContext } from '../context/AuthContext';
+import { VoiceFloatingNotice } from './VoiceFloatingNotice';
 
 interface GlobalVoiceAssistantProps {
   onCommand: (intent: string, payload?: any) => void;
@@ -48,9 +49,46 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
     };
   }, []);
 
+  const AMBIGUO_GLOBAL_MSG = "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir.";
+  const NO_DISPONIBLE_GLOBAL_MSG = "Esa categoría de servicio no está disponible actualmente. Por favor intenta con otro rubro técnico o profesional.";
+
+  const speakAndShowNotice = (messageText: string) => {
+    setVoiceToastMessage(messageText);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(messageText);
+        utterance.lang = 'es-BO';
+
+        const finishSpeech = () => {
+          if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+          setVoiceToastMessage(null);
+          updateState('inactivo');
+        };
+
+        if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+        voiceTimeoutRef.current = setTimeout(finishSpeech, 10000);
+
+        utterance.onend = finishSpeech;
+        utterance.onerror = finishSpeech;
+
+        window.speechSynthesis.speak(utterance);
+        return;
+      } catch (synthErr) {
+        console.warn('SpeechSynthesis no disponible:', synthErr);
+      }
+    }
+    if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+    voiceTimeoutRef.current = setTimeout(() => {
+      setVoiceToastMessage(null);
+      updateState('inactivo');
+    }, 5500);
+    updateState('inactivo');
+  };
+
   const processSpeech = async (text: string) => {
     if (!text || text.trim().length === 0) {
-      updateState('inactivo');
+      speakAndShowNotice(AMBIGUO_GLOBAL_MSG);
       return;
     }
 
@@ -64,47 +102,35 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
         headers: { Authorization: `Bearer ${activeToken}` }
       });
       
-      const { action, categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
+      const { action, intent, categoria, categoriaInferida, resumenProblema, mensaje, spokenResponse } = res.data;
       const textToSpeak = mensaje || spokenResponse;
       
       const isUnserviceable = categoria === 'NO_DISPONIBLE' || categoriaInferida === 'NO_DISPONIBLE' || action === 'NO_DISPONIBLE';
-      const isAmbiguous = categoria === 'AMBIGUO' || categoriaInferida === 'AMBIGUO' || action === 'AMBIGUO';
+      const isAmbiguous =
+        categoria === 'AMBIGUO' ||
+        categoriaInferida === 'AMBIGUO' ||
+        action === 'AMBIGUO' ||
+        intent === 'AMBIGUO' ||
+        action === 'UNKNOWN' ||
+        intent === 'UNKNOWN';
 
-      if (isUnserviceable || isAmbiguous) {
-        toast.error(textToSpeak || (isUnserviceable ? 'Rubro no disponible actualmente.' : 'Por favor detalle su solicitud.'), { duration: 6000 });
+      if (isAmbiguous) {
+        speakAndShowNotice(AMBIGUO_GLOBAL_MSG);
+        return;
+      }
+
+      if (isUnserviceable) {
+        speakAndShowNotice(textToSpeak || NO_DISPONIBLE_GLOBAL_MSG);
+        return;
       }
 
       if (textToSpeak) {
-        setVoiceToastMessage(textToSpeak);
-        try {
-          window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(textToSpeak);
-          utterance.lang = 'es-BO';
-
-          const finishSpeech = () => {
-            if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
-            setVoiceToastMessage(null);
-            updateState('inactivo');
-          };
-
-          if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
-          voiceTimeoutRef.current = setTimeout(finishSpeech, 7000);
-
-          utterance.onend = finishSpeech;
-          utterance.onerror = finishSpeech;
-
-          window.speechSynthesis.speak(utterance);
-        } catch (synthErr) {
-          console.warn('SpeechSynthesis no disponible:', synthErr);
-          updateState('inactivo');
-        }
+        speakAndShowNotice(textToSpeak);
       } else {
         updateState('inactivo');
       }
       
-      if (!isUnserviceable && !isAmbiguous) {
-        onCommandRef.current(action, { categoriaInferida, resumenProblema });
-      }
+      onCommandRef.current(action, { categoriaInferida, resumenProblema });
     } catch (error) {
       toast.error('Error procesando el comando de voz con IA.');
       console.error(error);
@@ -148,6 +174,10 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
       recognition.onerror = (event: any) => {
         console.error('Error de reconocimiento de voz:', event);
         if (silenceTimeoutRef.current) clearTimeout(silenceTimeoutRef.current);
+        if (event.error === 'no-speech' && assistantStateRef.current === 'escuchando' && !manualStopRef.current) {
+          speakAndShowNotice(AMBIGUO_GLOBAL_MSG);
+          return;
+        }
         if (assistantStateRef.current !== 'analizando' && !manualStopRef.current) {
           updateState('inactivo');
         }
@@ -164,7 +194,7 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
             updateState('analizando');
             processSpeechRef.current(transcriptRef.current);
           } else {
-            updateState('inactivo');
+            speakAndShowNotice(AMBIGUO_GLOBAL_MSG);
           }
         }
       };
@@ -284,26 +314,19 @@ export const GlobalVoiceAssistant = ({ onCommand, role }: GlobalVoiceAssistantPr
         )}
       </button>
 
-      {voiceToastMessage && (
-        <div className="fixed top-20 right-6 z-[9999] max-w-sm bg-slate-900/95 border border-primary/40 text-white p-4 rounded-2xl shadow-2xl backdrop-blur-md flex items-start gap-3 transition-all animate-in fade-in slide-in-from-top-2">
-          <div className="p-2 rounded-xl bg-primary/20 text-indigo-400 shrink-0 mt-0.5">
-            <Volume2 className="w-5 h-5 animate-pulse" />
-          </div>
-          <div className="flex-1 text-sm text-slate-200 leading-relaxed font-medium">
-            {voiceToastMessage}
-          </div>
-          <button
-            onClick={() => {
-              window.speechSynthesis.cancel();
-              setVoiceToastMessage(null);
-            }}
-            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors shrink-0"
-            title="Cerrar"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <VoiceFloatingNotice
+        message={voiceToastMessage}
+        onClose={() => {
+          if (voiceTimeoutRef.current) clearTimeout(voiceTimeoutRef.current);
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+          }
+          setVoiceToastMessage(null);
+          if (assistantStateRef.current !== 'analizando') {
+            updateState('inactivo');
+          }
+        }}
+      />
     </>
   );
 };

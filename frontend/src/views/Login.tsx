@@ -18,7 +18,12 @@ export const Login = () => {
     const cleanPassword = password.trim();
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+    if (!cleanEmail) {
+      setError('Por favor, ingresa tu correo electrónico');
+      return;
+    }
+
+    if (!emailRegex.test(cleanEmail)) {
       setError('Por favor, ingresa un correo electrónico válido');
       return;
     }
@@ -63,7 +68,7 @@ export const Login = () => {
 
         {error && <div className="bg-red-500/20 border border-red-500 text-red-200 px-4 py-3 rounded-lg mb-6">{error}</div>}
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit} noValidate className="space-y-6">
           <div>
             <label className="block text-sm font-medium text-textSecondary mb-2">Correo Electrónico</label>
             <div className="relative">

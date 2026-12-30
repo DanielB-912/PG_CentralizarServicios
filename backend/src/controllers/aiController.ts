@@ -38,25 +38,25 @@ A) ROL CLIENTE (userRole: "CLIENTE"):
   * spokenResponse: "Actualmente no contamos con la disposición de un técnico en ese rubro, pero buscaremos ampliar nuestro alcance de trabajos en un futuro."
   * resumenProblema: null
 
-- ESCENARIO B (AMBIGUO O INCOMPRENSIBLE):
-  Si el texto es incomprensible, no tiene sentido o es demasiado corto sin especificar un problema técnico concreto (ej. "necesito alguna ayuda", "ayuda", "algo falló", "tengo un problema"):
+- ESCENARIO B (AMBIGUO, SALUDO AISLADO O FRASE INCOMPLETA):
+  Si el usuario dice un saludo aislado, palabra suelta, texto incomprensible o una frase incompleta sin especificar un servicio concreto del catálogo ni una sección de navegación (ej. "hola", "buenos días", "buenas tardes", "necesito", "quiero", "necesito alguna ayuda", "ayuda", "algo falló", "tengo un problema", "por favor"):
   * categoria: "AMBIGUO"
   * categoriaInferida: "AMBIGUO"
   * action: "AMBIGUO"
   * intent: "AMBIGUO"
-  * mensaje: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente."
-  * spokenResponse: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente."
+  * mensaje: "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir."
+  * spokenResponse: "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir."
   * resumenProblema: null
 
 - action: "NAVIGATE_NUEVA_SOLICITUD"
-  Aplica para frases sobre: publicar, crear, dictar trabajo, solicitar servicios técnicos específicos, reparaciones o fallas técnicas en el hogar o negocio (ej. "quiero publicar un trabajo", "se rompió una tubería", "necesito un plomero", "dictar trabajo", "tengo una fuga", "ayuda con una avería eléctrica").
+  Aplica para frases sobre: publicar, crear, dictar trabajo, solicitar servicios técnicos específicos, reparaciones o fallas técnicas concretas en el hogar u oficina (ej. "quiero publicar un trabajo", "se rompió una tubería", "necesito un plomero", "dictar trabajo", "tengo una fuga", "ayuda con una avería eléctrica").
   Si el usuario describe un problema específico o trabajo a realizar, infiere la "categoriaInferida" (del catálogo oficial) y un "resumenProblema" sintetizado.
 - action: "NAVIGATE_HISTORIAL"
   Aplica para frases directas o indirectas sobre: revisar ofertas, cotizaciones recibidas, mis solicitudes, propuestas o trabajos activos (ej. "quisiera ver si recibí alguna respuesta a mi solicitud", "cómo van mis pedidos", "mis cotizaciones recibidas", "revisar ofertas", "ver presupuestos recibidos", "mis solicitudes activas", "qué me respondieron").
 - action: "NAVIGATE_DIRECTORIO"
   Aplica para frases sobre: buscar técnicos, ver lista de profesionales o explorar catálogo de prestadores (ej. "buscar técnicos", "ver lista de profesionales", "catálogo de técnicos", "profesionales disponibles").
 - action: "ORIENTACION_GENERAL"
-  Aplica ante expresiones de desorientación, dudas, saludos o bienvenida (ej. "no sé qué hacer", "¿cómo empiezo?", "estoy perdido", "ayuda general", "hola", "¿qué puedo hacer?"):
+  Aplica únicamente ante preguntas explícitas de desorientación o funcionamiento (ej. "no sé qué hacer", "¿cómo empiezo?", "estoy perdido", "¿qué puedo hacer aquí?", "¿qué opciones tengo?"). No uses esta acción para saludos simples como "hola" o "buenos días" (esos van a AMBIGUO):
   * spokenResponse OBLIGATORIA: "Bienvenido. Puedes dictar una solicitud en el mapa para publicar tu trabajo, o consultar cotizaciones en Historial y revisar técnicos en el Directorio. Di 'nueva solicitud' para comenzar."
 
 B) ROL PRESTADOR TÉCNICO (userRole: "PRESTADOR_TECNICO"):
@@ -79,16 +79,23 @@ C) ROL ADMINISTRADOR (userRole: "ADMINISTRADOR"):
   Aplica para frases sobre: gestionar cuentas, ver clientes, lista de usuarios o dar de alta usuarios (ej. "gestión de usuarios", "ver clientes", "lista de cuentas", "usuarios", "administrar personas").
 - action: "NAVIGATE_ADMIN_CREDENCIALES"
   Aplica para frases sobre: auditar carnets, validar títulos, revisar documentos o verificar identidades (ej. "auditar credenciales", "revisar títulos", "validar carnets", "documentos pendientes", "verificar técnicos").
+- action: "NAVIGATE_ADMIN_AUDITORIA"
+  Aplica para frases sobre: auditoría de cierres, revisar cierres reportados, disputas, trabajos no completados, reembolsos de comisión o evidencias de cierre (ej. "auditoría de cierres", "revisar cierres", "reembolsar comisiones", "trabajos cancelados", "evidencias de cierre").
 - action: "NAVIGATE_ADMIN_CONFIG"
   Aplica para frases sobre: cambiar comisión, parámetros o ajustes del sistema (ej. "ajustes del sistema", "cambiar porcentaje de comisión", "configuración", "parámetros de plataforma").
 - action: "ORIENTACION_GENERAL"
   Aplica ante desorientación o dudas de inicio (ej. "ayuda", "no sé cómo empezar", "¿qué opciones tengo?", "panel de administración"):
-  * spokenResponse OBLIGATORIA: "Panel de gobernanza activo. Puedes auditar documentos en Credenciales, revisar cuentas en Usuarios, o evaluar recaudación y demanda en Métricas Financieras."
+  * spokenResponse OBLIGATORIA: "Panel de gobernanza activo. Puedes auditar documentos en Credenciales, revisar cierres y reembolsos en Auditoría de Cierres, gestionar cuentas en Usuarios, o evaluar recaudación y demanda en Métricas Financieras."
 
-D) CASO NO ENTENDIDO / RUIDO ("UNKNOWN"):
-- Si el audio es incoherente, puro ruido, o no guarda relación con la plataforma:
-  * action: "UNKNOWN"
-  * spokenResponse OBLIGATORIA: "No logré entender la consulta. Por favor, repita su instrucción un poco más despacio."
+D) CASO NO ENTENDIDO / RUIDO / INCOMPLETO ("AMBIGUO"):
+- Para CUALQUIER rol, si el audio es un saludo aislado ("hola", "buenos días", "buenas tardes"), palabra suelta ("necesito", "quiero", "ayuda"), puro ruido o una frase sin intención ni categoría identificable:
+  * action: "AMBIGUO"
+  * intent: "AMBIGUO"
+  * categoria: "AMBIGUO"
+  * categoriaInferida: "AMBIGUO"
+  * mensaje: "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir."
+  * spokenResponse: "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir."
+  * resumenProblema: null
 
 CATÁLOGO OFICIAL DE CATEGORÍAS (clasifica aquí si el usuario describe un problema técnico o solicita un trabajo):
 - Plomería y Gasfitería
@@ -140,16 +147,32 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
           const data = JSON.parse(responseText);
 
           // Normalización estricta de respuestas para Escenario A y B
+          const isUnrecognizedAction = data.action === 'UNKNOWN' || data.intent === 'UNKNOWN';
+          const isMissingCategoryForRequest =
+            (data.action === 'NAVIGATE_NUEVA_SOLICITUD' || data.intent === 'CREAR_SOLICITUD') &&
+            (!data.categoriaInferida || data.categoriaInferida === 'null');
+
           if (data.categoria === 'NO_DISPONIBLE' || data.categoriaInferida === 'NO_DISPONIBLE' || data.action === 'NO_DISPONIBLE') {
+            data.action = "NO_DISPONIBLE";
+            data.intent = "NO_DISPONIBLE";
             data.categoria = "NO_DISPONIBLE";
             data.categoriaInferida = "NO_DISPONIBLE";
             data.mensaje = "Actualmente no contamos con la disposición de un técnico en ese rubro, pero buscaremos ampliar nuestro alcance de trabajos en un futuro.";
             data.spokenResponse = data.mensaje;
             data.resumenProblema = null;
-          } else if (data.categoria === 'AMBIGUO' || data.categoriaInferida === 'AMBIGUO' || data.action === 'AMBIGUO') {
+          } else if (
+            data.categoria === 'AMBIGUO' ||
+            data.categoriaInferida === 'AMBIGUO' ||
+            data.action === 'AMBIGUO' ||
+            data.intent === 'AMBIGUO' ||
+            isUnrecognizedAction ||
+            isMissingCategoryForRequest
+          ) {
+            data.action = "AMBIGUO";
+            data.intent = "AMBIGUO";
             data.categoria = "AMBIGUO";
             data.categoriaInferida = "AMBIGUO";
-            data.mensaje = "Por favor, repita o brinde más detalles de su problema, no se entendió claramente.";
+            data.mensaje = "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir.";
             data.spokenResponse = data.mensaje;
             data.resumenProblema = null;
           }
@@ -172,9 +195,25 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
       // Fallback semántico local robusto (Fail-Safe)
       if (prompt) {
         const p = prompt.toLowerCase();
+        const pClean = p
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[¡!¿?.,;:]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const ambiguoPayload = {
+          action: "AMBIGUO",
+          intent: "AMBIGUO",
+          categoria: "AMBIGUO",
+          categoriaInferida: "AMBIGUO",
+          mensaje: "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir.",
+          resumenProblema: null,
+          spokenResponse: "No logré entender tu instrucción. Por favor repite indicando qué servicio necesitas, por ejemplo 'necesito un plomero', o dime a qué sección deseas ir."
+        };
 
         // Escenario A en fallback: Fuera de alcance
-        if (p.match(/perro|mascota|pasear|fiesta|evento|comida|comprar|almuerzo|cena|delivery|mandado|cuidar niñ/)) {
+        if (p.match(/perro|mascota|pasear|fiesta|evento|comida|comprar|almuerzo|cena|delivery|mandado|cuidar niñ|doctor|dentista|m[eé]dico/)) {
           return res.json({
             action: "NO_DISPONIBLE",
             intent: "NO_DISPONIBLE",
@@ -186,21 +225,16 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
           });
         }
 
-        // Escenario B en fallback: Ambiguo o demasiado corto
-        if (p.length < 10 || p.match(/^(necesito alguna ayuda|ayuda|tengo un problema|algo pas[oó]|auxilio|por favor)$/)) {
-          return res.json({
-            action: "AMBIGUO",
-            intent: "AMBIGUO",
-            categoria: "AMBIGUO",
-            categoriaInferida: "AMBIGUO",
-            mensaje: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente.",
-            resumenProblema: null,
-            spokenResponse: "Por favor, repita o brinde más detalles de su problema, no se entendió claramente."
-          });
+        // Escenario B en fallback: Saludos aislados, palabras sueltas o frases ambiguas sin intención ni categoría
+        if (
+          !pClean ||
+          pClean.match(/^(hola+|buen[oa]s(\s+(dias|tardes|noches))?|saludos|que tal|como estas|necesito|quiero|busco|necesito\s+(alguna\s+)?ayuda(\s+urgente)?|ayuda(\s+por\s+favor)?|tengo\s+un\s+problema|algo\s+(fallo|paso)|auxilio|por\s+favor|disculpa|oye|alo)$/)
+        ) {
+          return res.json(ambiguoPayload);
         }
 
-        // 1. Desorientación / Orientación general
-        if (p.match(/no s[eé]|c[oó]mo empiezo|perdido|ayuda|hola|qu[eé] hago|opciones/)) {
+        // 1. Desorientación / Orientación general explícita
+        if (p.match(/no s[eé]|c[oó]mo empiezo|perdido|qu[eé] hago|qu[eé] puedo hacer|qu[eé] opciones/)) {
           if (userRole === 'CLIENTE') {
             return res.json({
               action: "ORIENTACION_GENERAL",
@@ -223,7 +257,7 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
               intent: "ORIENTACION",
               categoriaInferida: null,
               resumenProblema: null,
-              spokenResponse: "Panel de gobernanza activo. Puedes auditar documentos en Credenciales, revisar cuentas en Usuarios, o evaluar recaudación y demanda en Métricas Financieras."
+              spokenResponse: "Panel de gobernanza activo. Puedes auditar documentos en Credenciales, revisar cierres y reembolsos en Auditoría de Cierres, gestionar cuentas en Usuarios, o evaluar recaudación y demanda en Métricas Financieras."
             });
           }
         }
@@ -337,6 +371,15 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
               spokenResponse: "Abriendo Gestión de Usuarios."
             });
           }
+          if (p.match(/auditor[ií]a|cierres|reembolso|disputa|evidencia|cancelad/)) {
+            return res.json({
+              action: "NAVIGATE_ADMIN_AUDITORIA",
+              intent: "NAVIGATE",
+              categoriaInferida: null,
+              resumenProblema: null,
+              spokenResponse: "Abriendo Auditoría de Cierres y Reembolsos."
+            });
+          }
           if (p.match(/credencial|carnet|t[ií]tulo|validar|auditar|documento/)) {
             return res.json({
               action: "NAVIGATE_ADMIN_CREDENCIALES",
@@ -357,14 +400,8 @@ Devuelve EXCLUSIVAMENTE un JSON plano (sin bloques markdown ni backticks):
           }
         }
 
-        // 5. Caso no entendido / ruido
-        return res.json({
-          action: "UNKNOWN",
-          intent: "UNKNOWN",
-          categoriaInferida: null,
-          resumenProblema: null,
-          spokenResponse: "No logré entender la consulta. Por favor, repita su instrucción un poco más despacio."
-        });
+        // 5. Caso no entendido / ruido / frase incompleta -> AMBIGUO explícito
+        return res.json(ambiguoPayload);
       }
 
       return res.status(400).json({ error: "Instrucción de voz vacía." });

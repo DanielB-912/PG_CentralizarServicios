@@ -176,4 +176,206 @@ export class VinculacionService {
       connection.release();
     }
   }
+
+  static async cerrarVinculacion(
+    id_vinculacion: number,
+    id_usuario: number,
+    completado: boolean,
+    observacion?: string,
+    evidencia_url?: string | null
+  ): Promise<{ estado_vinculacion: 'COMPLETADA' | 'CANCELADA'; auditoria_pendiente: number }> {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [prestadorRows] = await connection.execute<any[]>(
+        `SELECT id_prestador FROM prestadores WHERE id_usuario = ?`,
+        [id_usuario]
+      );
+      if (prestadorRows.length === 0) {
+        const err: any = new Error('No se encontró el perfil de prestador.');
+        err.statusCode = 403;
+        throw err;
+      }
+      const id_prestador_usuario = Number(prestadorRows[0].id_prestador);
+
+      const [vincRows] = await connection.execute<any[]>(
+        `SELECT id_vinculacion, id_solicitud, id_prestador, estado_vinculacion, fecha_cierre_prestador
+         FROM vinculaciones WHERE id_vinculacion = ? FOR UPDATE`,
+        [id_vinculacion]
+      );
+
+      if (vincRows.length === 0) {
+        const err: any = new Error('Vinculación no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const vinculacion = vincRows[0];
+      if (Number(vinculacion.id_prestador) !== id_prestador_usuario) {
+        const err: any = new Error('No tienes permisos para cerrar esta vinculación.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      if (vinculacion.estado_vinculacion !== 'ACTIVA' || vinculacion.fecha_cierre_prestador !== null) {
+        const err: any = new Error('Esta vinculación ya fue cerrada anteriormente.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const cleanObs = observacion ? observacion.trim() : '';
+
+      if (!completado) {
+        if (!cleanObs) {
+          const err: any = new Error('Debes ingresar una observación explicando por qué no se completó el trabajo.');
+          err.statusCode = 400;
+          throw err;
+        }
+        if (!evidencia_url) {
+          const err: any = new Error('Debes adjuntar una evidencia (imagen o PDF) cuando el servicio no se completó.');
+          err.statusCode = 400;
+          throw err;
+        }
+      }
+
+      const nuevoEstadoVinculacion: 'COMPLETADA' | 'CANCELADA' = completado ? 'COMPLETADA' : 'CANCELADA';
+      const auditoriaPendiente = completado ? 0 : 1;
+      const nuevoEstadoSolicitud = completado ? 'FINALIZADA' : 'CANCELADA';
+
+      await connection.execute(
+        `UPDATE vinculaciones
+         SET estado_vinculacion = ?,
+             observacion_prestador = ?,
+             evidencia_cierre_url = ?,
+             fecha_cierre_prestador = NOW(),
+             auditoria_pendiente = ?
+         WHERE id_vinculacion = ?`,
+        [nuevoEstadoVinculacion, cleanObs || null, evidencia_url || null, auditoriaPendiente, id_vinculacion]
+      );
+
+      await connection.execute(
+        `UPDATE solicitudes SET estado_solicitud = ? WHERE id_solicitud = ?`,
+        [nuevoEstadoSolicitud, vinculacion.id_solicitud]
+      );
+
+      await connection.commit();
+      return { estado_vinculacion: nuevoEstadoVinculacion, auditoria_pendiente: auditoriaPendiente };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  static async getAuditoriasCierre(): Promise<any[]> {
+    const [rows] = await pool.execute<any[]>(
+      `SELECT v.id_vinculacion, v.id_solicitud, v.id_prestador, v.valor_acordado, v.comision_aplicada,
+              v.tasa_porcentaje, v.estado_vinculacion, v.fecha_vinculacion,
+              v.observacion_prestador, v.evidencia_cierre_url, v.fecha_cierre_prestador,
+              v.auditoria_pendiente, v.fecha_resolucion_auditoria,
+              s.tipo_servicio, s.descripcion AS solicitud_descripcion, s.macrodistrito,
+              p.especialidad AS prestador_especialidad, p.saldo AS prestador_saldo,
+              up.id_usuario AS prestador_id_usuario, up.nombres AS prestador_nombres, up.apellidos AS prestador_apellidos,
+              up.email AS prestador_email, up.telefono AS prestador_telefono,
+              uc.id_usuario AS cliente_id_usuario, uc.nombres AS cliente_nombres, uc.apellidos AS cliente_apellidos,
+              uc.email AS cliente_email, uc.telefono AS cliente_telefono, uc.estado_activo AS cliente_estado_activo,
+              EXISTS(
+                SELECT 1 FROM transacciones t
+                WHERE t.id_vinculacion = v.id_vinculacion AND t.tipo_transaccion = 'DEVOLUCION_COMISION'
+              ) AS comision_reembolsada
+       FROM vinculaciones v
+       INNER JOIN solicitudes s ON v.id_solicitud = s.id_solicitud
+       INNER JOIN prestadores p ON v.id_prestador = p.id_prestador
+       INNER JOIN usuarios up ON p.id_usuario = up.id_usuario
+       INNER JOIN usuarios uc ON s.id_cliente = uc.id_usuario
+       WHERE v.auditoria_pendiente = 1 OR v.fecha_resolucion_auditoria IS NOT NULL
+       ORDER BY v.auditoria_pendiente DESC, v.fecha_cierre_prestador DESC`
+    );
+    return rows;
+  }
+
+  static async reembolsarComision(id_vinculacion: number): Promise<{ nuevo_saldo: number; monto_reembolsado: number }> {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [vincRows] = await connection.execute<any[]>(
+        `SELECT id_vinculacion, id_prestador, comision_aplicada, estado_vinculacion, auditoria_pendiente
+         FROM vinculaciones WHERE id_vinculacion = ? FOR UPDATE`,
+        [id_vinculacion]
+      );
+
+      if (vincRows.length === 0) {
+        const err: any = new Error('Vinculación no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const vinculacion = vincRows[0];
+      if (vinculacion.estado_vinculacion !== 'CANCELADA') {
+        const err: any = new Error('Solo se puede reembolsar una vinculación cancelada.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const [existingRefund] = await connection.execute<any[]>(
+        `SELECT id_transaccion FROM transacciones
+         WHERE id_vinculacion = ? AND tipo_transaccion = 'DEVOLUCION_COMISION' FOR UPDATE`,
+        [id_vinculacion]
+      );
+
+      if (existingRefund.length > 0 || Number(vinculacion.auditoria_pendiente) === 0) {
+        const err: any = new Error('La comisión de esta vinculación ya fue reembolsada o la auditoría ya fue resuelta.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const [prestadorRows] = await connection.execute<any[]>(
+        `SELECT saldo FROM prestadores WHERE id_prestador = ? FOR UPDATE`,
+        [vinculacion.id_prestador]
+      );
+
+      if (prestadorRows.length === 0) {
+        const err: any = new Error('Prestador no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const saldo_anterior = parseFloat(prestadorRows[0].saldo);
+      const monto_reembolsado = parseFloat(vinculacion.comision_aplicada);
+      const saldo_posterior = parseFloat((saldo_anterior + monto_reembolsado).toFixed(2));
+
+      await connection.execute(
+        `UPDATE prestadores SET saldo = ? WHERE id_prestador = ?`,
+        [saldo_posterior, vinculacion.id_prestador]
+      );
+
+      await TransaccionModel.createWithTransaction({
+        id_vinculacion,
+        id_prestador: vinculacion.id_prestador,
+        tipo_transaccion: 'DEVOLUCION_COMISION',
+        monto: monto_reembolsado,
+        saldo_anterior,
+        saldo_posterior
+      }, connection);
+
+      await connection.execute(
+        `UPDATE vinculaciones
+         SET auditoria_pendiente = 0,
+             fecha_resolucion_auditoria = NOW()
+         WHERE id_vinculacion = ?`,
+        [id_vinculacion]
+      );
+
+      await connection.commit();
+      return { nuevo_saldo: saldo_posterior, monto_reembolsado };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
 }

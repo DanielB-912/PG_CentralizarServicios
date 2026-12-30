@@ -39,7 +39,7 @@ export class CalificacionModel {
        JOIN vinculaciones v ON c.id_vinculacion = v.id_vinculacion
        JOIN solicitudes s ON v.id_solicitud = s.id_solicitud
        JOIN usuarios u ON s.id_cliente = u.id_usuario
-       WHERE v.id_prestador = ?
+       WHERE v.id_prestador = ? AND v.estado_vinculacion = 'COMPLETADA'
        ORDER BY c.fecha_calificacion DESC`,
       [id_prestador]
     );

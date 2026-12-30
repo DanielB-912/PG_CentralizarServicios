@@ -21,6 +21,41 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage: storage });
 
+const ALLOWED_EVIDENCE_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+const evidenceStorage = multer.diskStorage({
+  destination: function (req, file, cb) {
+    cb(null, path.join(__dirname, '../../uploads/'));
+  },
+  filename: function (req, file, cb) {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    cb(null, 'evidencia-' + uniqueSuffix + path.extname(file.originalname).toLowerCase());
+  }
+});
+
+const uploadEvidencia = multer({
+  storage: evidenceStorage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: function (req, file, cb) {
+    if (ALLOWED_EVIDENCE_MIME.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Formato de evidencia no permitido. Solo se aceptan imágenes (JPG, PNG, WEBP) o archivos PDF.'));
+    }
+  }
+});
+
+const handleEvidenciaUpload = (req: any, res: any, next: any) => {
+  uploadEvidencia.single('evidencia')(req, res, (err: any) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: 'El archivo de evidencia supera el límite máximo permitido de 10 MB.' });
+      }
+      return res.status(400).json({ error: err.message || 'Error al procesar el archivo de evidencia.' });
+    }
+    next();
+  });
+};
+
 // Endpoints de Credenciales
 router.post('/prestador/credenciales', authenticateToken, requireRole(['PRESTADOR_TECNICO']), upload.single('documento'), CredencialController.upload);
 router.get('/admin/credenciales/pendientes', authenticateToken, requireRole(['ADMINISTRADOR']), CredencialController.getPendientes);
@@ -38,6 +73,7 @@ router.put('/ofertas/:id/recotizar', authenticateToken, requireRole(['PRESTADOR_
 router.get('/ofertas/:id', authenticateToken, OfertaController.getOfertasBySolicitud); // Puede verlo el cliente
 
 router.post('/vinculaciones/aceptar', authenticateToken, requireRole(['CLIENTE', 'PRESTADOR_TECNICO']), VinculacionController.aceptarOferta);
+router.post('/vinculaciones/:id/cerrar', authenticateToken, requireRole(['PRESTADOR_TECNICO']), handleEvidenciaUpload, VinculacionController.cerrarVinculacion);
 router.post('/calificaciones', authenticateToken, requireRole(['CLIENTE']), VinculacionController.calificar);
 
 import { ConfiguracionController } from '../controllers/configuracionController';
@@ -67,6 +103,8 @@ router.post('/ai/intent', authenticateToken, AiController.handleIntent);
 import { ReportesController } from '../controllers/reportesController';
 import { ArchivoController } from '../controllers/archivoController';
 router.get('/admin/reportes', authenticateToken, requireRole(['ADMINISTRADOR']), ReportesController.getDashboardMetrics);
+router.get('/admin/vinculaciones/auditoria', authenticateToken, requireRole(['ADMINISTRADOR']), VinculacionController.getAuditoriasCierre);
+router.post('/admin/vinculaciones/:id/reembolsar', authenticateToken, requireRole(['ADMINISTRADOR']), VinculacionController.reembolsarComision);
 router.get('/admin/configuracion/comision', authenticateToken, requireRole(['ADMINISTRADOR']), ConfiguracionController.getComision);
 router.put('/admin/configuracion/comision', authenticateToken, requireRole(['ADMINISTRADOR']), ConfiguracionController.updateComision);
 
