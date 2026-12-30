@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import { SolicitudModel } from '../models/SolicitudModel';
+import { PrestadorModel } from '../models/PrestadorModel';
+import { isEspecialidadMatch } from '../utils/especialidadMatch';
 
 export class SolicitudController {
   static async create(req: Request, res: Response) {
@@ -25,9 +27,19 @@ export class SolicitudController {
 
   static async getFeed(req: Request, res: Response) {
     try {
+      const { id_usuario } = (req as any).user;
       const { macrodistrito } = req.query;
+
+      const prestador = await PrestadorModel.findByUserId(id_usuario);
+      if (!prestador || Number(prestador.has_approved_credential || 0) !== 1) {
+        return res.json([]);
+      }
+
       const feed = await SolicitudModel.findFeed(macrodistrito as string);
-      res.json(feed);
+      const filteredFeed = feed.filter((sol: any) =>
+        isEspecialidadMatch(sol.tipo_servicio, prestador.especialidad)
+      );
+      res.json(filteredFeed);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

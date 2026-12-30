@@ -65,7 +65,9 @@ export class OfertaModel {
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT o.*, s.tipo_servicio, s.descripcion, u.direccion as direccion, s.ubicacion_lat as latitud, s.ubicacion_lng as longitud, s.presupuesto, s.macrodistrito, s.fecha_solicitud,
               u.nombres as cliente_nombres, u.apellidos as cliente_apellidos, u.telefono as cliente_telefono,
-              v.id_vinculacion, v.estado_vinculacion, v.valor_acordado, v.comision_aplicada, v.fecha_vinculacion, v.fecha_cierre_prestador, v.auditoria_pendiente, v.observacion_prestador
+              v.id_vinculacion, v.estado_vinculacion, v.valor_acordado, v.comision_aplicada, v.fecha_vinculacion, v.fecha_cierre_prestador, v.auditoria_pendiente, v.fecha_resolucion_auditoria, v.observacion_prestador,
+              (SELECT COUNT(*) FROM transacciones t WHERE t.id_vinculacion = v.id_vinculacion AND t.tipo_transaccion = 'DEVOLUCION_COMISION') > 0 AS comision_reembolsada,
+              (SELECT u_adm.telefono FROM usuarios u_adm WHERE u_adm.rol = 'ADMINISTRADOR' AND u_adm.estado_activo = 1 ORDER BY u_adm.id_usuario ASC LIMIT 1) AS admin_soporte_telefono
        FROM ofertas o
        INNER JOIN solicitudes s ON o.id_solicitud = s.id_solicitud
        INNER JOIN usuarios u ON s.id_cliente = u.id_usuario

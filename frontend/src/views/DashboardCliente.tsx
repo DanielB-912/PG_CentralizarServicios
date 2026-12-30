@@ -1309,23 +1309,29 @@ export const DashboardCliente = () => {
                           <span className="font-bold text-sm md:text-base">✅ Solicitud Vinculada con {sol.prestador_nombres} {sol.prestador_apellidos} (+591 {sol.prestador_telefono})</span>
                         </div>
                         <p className="text-sm text-emerald-200/70 ml-7 italic mb-2">
-                          {sol.calificado || sol.id_calificacion ? 'Servicio concluido y calificado exitosamente.' : 'Al finalizar el servicio, califica al técnico en la plataforma.'}
+                          {sol.calificado || sol.id_calificacion
+                            ? 'Servicio concluido y calificado exitosamente.'
+                            : sol.estado_solicitud === 'FINALIZADA' && (!sol.estado_vinculacion || sol.estado_vinculacion === 'COMPLETADA')
+                              ? 'Servicio concluido. Califica al técnico en la plataforma.'
+                              : 'Podrás calificar al técnico una vez que el servicio sea marcado como completado.'}
                         </p>
                         
-                        {sol.calificado || sol.id_calificacion ? (
-                          <button 
-                            disabled 
-                            className="ml-7 bg-slate-800/80 text-emerald-400 border border-emerald-500/30 rounded-lg py-2 px-4 text-sm font-medium w-max flex items-center gap-2 cursor-default"
-                          >
-                            <Check className="h-4 w-4 text-emerald-400"/> Servicio Calificado
-                          </button>
-                        ) : (
-                          <button 
-                            onClick={() => setRatingModal({ isOpen: true, idVinculacion: sol.id_vinculacion || sol.id_solicitud, prestadorName: `${sol.prestador_nombres} ${sol.prestador_apellidos}` })}
-                            className="ml-7 bg-amber-500 hover:bg-amber-600 text-white rounded-lg py-2 px-4 text-sm font-bold w-max transition-colors flex items-center gap-2"
-                          >
-                            <Star className="h-4 w-4 fill-white" /> Calificar Servicio
-                          </button>
+                        {sol.estado_solicitud === 'FINALIZADA' && (!sol.estado_vinculacion || sol.estado_vinculacion === 'COMPLETADA') && (
+                          sol.calificado || sol.id_calificacion ? (
+                            <button 
+                              disabled 
+                              className="ml-7 bg-slate-800/80 text-emerald-400 border border-emerald-500/30 rounded-lg py-2 px-4 text-sm font-medium w-max flex items-center gap-2 cursor-default"
+                            >
+                              <Check className="h-4 w-4 text-emerald-400"/> Servicio Calificado
+                            </button>
+                          ) : (
+                            <button 
+                              onClick={() => setRatingModal({ isOpen: true, idVinculacion: sol.id_vinculacion || sol.id_solicitud, prestadorName: `${sol.prestador_nombres} ${sol.prestador_apellidos}` })}
+                              className="ml-7 bg-amber-500 hover:bg-amber-600 text-white rounded-lg py-2 px-4 text-sm font-bold w-max transition-colors flex items-center gap-2"
+                            >
+                              <Star className="h-4 w-4 fill-white" /> Calificar Servicio
+                            </button>
+                          )
                         )}
                       </div>
                     )}

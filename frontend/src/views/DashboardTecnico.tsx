@@ -35,6 +35,8 @@ const isEspecialidadMatch = (solicitudTipo: string | undefined, tecnicoEspeciali
   const sol = normalize(solicitudTipo);
   const tec = normalize(tecnicoEspecialidad);
 
+  if (!sol || !tec || tec === 'general') return false;
+
   // Coincidencia cruzada o inclusión por raíz
   if (sol.includes(tec) || tec.includes(sol)) return true;
 
@@ -44,7 +46,7 @@ const isEspecialidadMatch = (solicitudTipo: string | undefined, tecnicoEspeciali
     electronica: ['electronica', 'automatizacion', 'arduino', 'plc', 'robotica'],
     arquitectura: ['arquitectura', 'arquitecto', 'diseno de interiores', 'interiorismo', 'plano', 'maqueta'],
     civil: ['civil', 'construccion', 'supervision de obras', 'estructuras', 'hormigon'],
-    plomeria: ['plomero', 'plomeria', 'tuberia', 'gasfiteria', 'fontanero', 'fuga', 'agua', 'gas'],
+    plomeria: ['plomero', 'plomeria', 'tuberia', 'gasfiteria', 'gaseria', 'gasista', 'fontanero', 'fuga', 'agua', 'gas'],
     electricidad: ['electrico', 'electricista', 'electricidad', 'luz', 'cableado', 'enchufe', 'cortocircuito'],
     albanileria: ['albanil', 'albanileria', 'construccion', 'obra', 'muro', 'ladrillo', 'cemento'],
     pintura: ['pintor', 'pintura', 'acabados', 'barniz', 'pintar'],
@@ -56,7 +58,7 @@ const isEspecialidadMatch = (solicitudTipo: string | undefined, tecnicoEspeciali
     mecanica: ['mecanico', 'mecanica', 'auxilio vehicular', 'auto', 'motor', 'frenos'],
     limpieza: ['limpieza', 'desinfeccion', 'aseo', 'profunda'],
     contabilidad: ['contabilidad', 'contador', 'auditoria', 'finanzas', 'impuestos', 'balance'],
-    legal: ['legal', 'abogado', 'juridica', 'asesoria', 'leyes', 'contrato'],
+    legal: ['legal', 'abogado', 'abogacia', 'juridica', 'asesoria', 'leyes', 'contrato'],
     diseno: ['diseno grafico', 'marketing digital', 'logo', 'publicidad', 'redes sociales']
   };
 
@@ -66,7 +68,6 @@ const isEspecialidadMatch = (solicitudTipo: string | undefined, tecnicoEspeciali
     const matchTec = terms.some(t => tec.includes(t));
     if (matchSol && matchTec) return true;
   }
-  return false;
   return false;
 };
 
@@ -227,7 +228,7 @@ export const DashboardTecnico = () => {
   });
   const [cierreCompletado, setCierreCompletado] = useState<'si' | 'no'>('si');
   const [cierreObservacion, setCierreObservacion] = useState('');
-  const [cierreEvidenciaFile, setCierreEvidenciaFile] = useState<File | null>(null);
+  const [cierreEvidenciaFiles, setCierreEvidenciaFiles] = useState<File[]>([]);
   const [submittingCierre, setSubmittingCierre] = useState(false);
   const [mapCenter, setMapCenter] = useState<[number, number]>([-17.3895, -66.1568]);
   const [targetMarker, setTargetMarker] = useState<any>(null);
@@ -588,6 +589,7 @@ export const DashboardTecnico = () => {
   };
 
   const [filePreviews, setFilePreviews] = useState<{file: File, preview: string}[]>([]);
+  const [tipoDocumentoSubida, setTipoDocumentoSubida] = useState<'CI_ANVERSO' | 'CI_REVERSO' | 'CERTIFICADO_TECNICO' | 'TITULO_PROVISION' | 'CURRICULUM'>('CI_ANVERSO');
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -618,7 +620,7 @@ export const DashboardTecnico = () => {
     for (const item of filePreviews) {
       const formData = new FormData();
       formData.append('documento', item.file);
-      formData.append('tipo_documento', 'CERTIFICADO_TECNICO'); // Default for now
+      formData.append('tipo_documento', tipoDocumentoSubida);
 
       try {
         await fetch('/api/prestador/credenciales', {
@@ -753,7 +755,34 @@ export const DashboardTecnico = () => {
     setCierreModal({ isOpen: true, idVinculacion, descripcionServicio });
     setCierreCompletado('si');
     setCierreObservacion('');
-    setCierreEvidenciaFile(null);
+    setCierreEvidenciaFiles([]);
+  };
+
+  const handleSelectCierreFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files ? Array.from(e.target.files) : [];
+    if (selected.length === 0) return;
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    const validFiles: File[] = [];
+
+    for (const file of selected) {
+      if (!allowedTypes.includes(file.type)) {
+        toast.error(`"${file.name}" no tiene un formato válido. Solo se permiten imágenes (JPG, PNG, WEBP) o PDF.`);
+        continue;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(`"${file.name}" supera el tamaño máximo permitido de 10 MB.`);
+        continue;
+      }
+      validFiles.push(file);
+    }
+
+    if (cierreEvidenciaFiles.length + validFiles.length > 3) {
+      toast.error('Puedes adjuntar un máximo de 3 archivos de evidencia.', { id: 'cierre-max-evidencias' });
+    }
+
+    setCierreEvidenciaFiles(prev => [...prev, ...validFiles].slice(0, 3));
+    e.target.value = '';
   };
 
   const handleSubmitCierre = async (e: React.FormEvent) => {
@@ -766,20 +795,8 @@ export const DashboardTecnico = () => {
         toast.error('Por favor, describe el motivo por el cual el servicio no se completó.');
         return;
       }
-      if (!cierreEvidenciaFile) {
-        toast.error('Debes adjuntar una evidencia (imagen o PDF) cuando el servicio no se completó.');
-        return;
-      }
-    }
-
-    if (cierreEvidenciaFile) {
-      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-      if (!allowedTypes.includes(cierreEvidenciaFile.type)) {
-        toast.error('Formato no válido. Solo se permiten imágenes (JPG, PNG, WEBP) o archivos PDF.');
-        return;
-      }
-      if (cierreEvidenciaFile.size > 10 * 1024 * 1024) {
-        toast.error('El archivo supera el tamaño máximo permitido de 10 MB.');
+      if (cierreEvidenciaFiles.length === 0) {
+        toast.error('Debes adjuntar al menos una evidencia (imagen o PDF) cuando el servicio no se completó.');
         return;
       }
     }
@@ -792,9 +809,9 @@ export const DashboardTecnico = () => {
       if (cierreObservacion.trim()) {
         formData.append('observacion_prestador', cierreObservacion.trim());
       }
-      if (cierreEvidenciaFile) {
-        formData.append('evidencia', cierreEvidenciaFile);
-      }
+      cierreEvidenciaFiles.forEach(file => {
+        formData.append('evidencia', file);
+      });
 
       const res = await fetch(`/api/vinculaciones/${cierreModal.idVinculacion}/cerrar`, {
         method: 'POST',
@@ -810,7 +827,7 @@ export const DashboardTecnico = () => {
       toast.success(data.message || 'Cierre registrado correctamente.');
       setCierreModal({ isOpen: false, idVinculacion: null, descripcionServicio: '' });
       setCierreObservacion('');
-      setCierreEvidenciaFile(null);
+      setCierreEvidenciaFiles([]);
       await fetchMisCotizaciones(true);
       await fetchSaldo(true);
       fetchFeed(true);
@@ -953,10 +970,46 @@ export const DashboardTecnico = () => {
 
               {/* Validación de Credenciales */}
               <div id="credenciales-panel" className="glass-panel rounded-2xl p-6 transition-all duration-300">
-                <h3 className="text-white font-medium mb-4 flex items-center gap-2">
+                <h3 className="text-white font-medium mb-2 flex items-center gap-2">
                   <FileText className="h-5 w-5 text-primary" />
                   Validación de Credenciales
                 </h3>
+                {(() => {
+                  const hasCiAnversoAprobado = Boolean(
+                    prestadorProfile?.credenciales?.some((c: any) => c.tipo_documento === 'CI_ANVERSO' && c.estado_validacion === 'APROBADO')
+                  );
+                  const hasCiReversoAprobado = Boolean(
+                    prestadorProfile?.credenciales?.some((c: any) => c.tipo_documento === 'CI_REVERSO' && c.estado_validacion === 'APROBADO')
+                  );
+                  if (hasCiAnversoAprobado && hasCiReversoAprobado) {
+                    return (
+                      <p className="text-xs text-emerald-400/90 mb-3 flex items-center gap-1.5">
+                        <CheckCircle className="h-3.5 w-3.5 shrink-0" />
+                        Cédula de Identidad (Anverso y Reverso) aprobada.
+                      </p>
+                    );
+                  }
+                  return (
+                    <p className="text-xs text-amber-300/90 mb-3">
+                      Obligatorio: sube y verifica tu Cédula de Identidad (CI Anverso y Reverso) para habilitar tus operaciones.
+                    </p>
+                  );
+                })()}
+
+                <div className="mb-3">
+                  <label className="block text-[11px] font-medium text-textSecondary mb-1 uppercase tracking-wider">Tipo de documento</label>
+                  <select
+                    value={tipoDocumentoSubida}
+                    onChange={(e) => setTipoDocumentoSubida(e.target.value as any)}
+                    className="w-full bg-slate-900 border border-slate-700 text-xs text-white rounded-xl py-2 px-3 focus:outline-none focus:border-primary"
+                  >
+                    <option value="CI_ANVERSO">CI Anverso (Obligatorio)</option>
+                    <option value="CI_REVERSO">CI Reverso (Obligatorio)</option>
+                    <option value="CERTIFICADO_TECNICO">Certificado Técnico / Egresado</option>
+                    <option value="TITULO_PROVISION">Título en Provisión Nacional</option>
+                    <option value="CURRICULUM">Curriculum Vitae (CV)</option>
+                  </select>
+                </div>
 
                 {uploadStatus === 'idle' && (
                   <div
@@ -1441,15 +1494,24 @@ export const DashboardTecnico = () => {
                                 )}
 
                                 {cotizacion.estado_vinculacion === 'CANCELADA' && (
-                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                                    Number(cotizacion.auditoria_pendiente) === 1
-                                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                                      : 'bg-slate-700/60 border-slate-600 text-slate-300'
-                                  }`}>
-                                    {Number(cotizacion.auditoria_pendiente) === 1
-                                      ? '⏳ Cierre reportado — en auditoría administrativa'
-                                      : '📋 Cierre revisado por administración'}
-                                  </span>
+                                  <div className="space-y-2">
+                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                                      Number(cotizacion.auditoria_pendiente) === 1
+                                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                        : 'bg-slate-700/60 border-slate-600 text-slate-300'
+                                    }`}>
+                                      {Number(cotizacion.auditoria_pendiente) === 1
+                                        ? '⏳ Cierre reportado — en auditoría administrativa'
+                                        : '📋 Cierre revisado por administración'}
+                                    </span>
+                                    {Number(cotizacion.auditoria_pendiente) === 0 &&
+                                      Boolean(cotizacion.fecha_resolucion_auditoria) &&
+                                      !Number(cotizacion.comision_reembolsada) && (
+                                        <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                                          Resolución administrativa: No corresponde devolución de comisión según revisión de evidencia. Para consultas o reclamos, comunícate con soporte al {cotizacion.admin_soporte_telefono || 'soporte'}.
+                                        </p>
+                                      )}
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -1769,23 +1831,40 @@ export const DashboardTecnico = () => {
 
               <div>
                 <label className="block text-sm font-medium text-textSecondary mb-1">
-                  Evidencia (Imagen o PDF) {cierreCompletado === 'no' ? <span className="text-rose-400">*</span> : <span className="text-xs text-slate-400">(respaldo opcional)</span>}
+                  Evidencia (Imágenes o PDF, máx. 3) {cierreCompletado === 'no' ? <span className="text-rose-400">*</span> : <span className="text-xs text-slate-400">(respaldo opcional)</span>}
                 </label>
                 <label className="flex items-center justify-center gap-2 w-full py-3 px-4 border-2 border-dashed border-slate-600 hover:border-primary/60 rounded-xl bg-slate-800/40 cursor-pointer transition-colors text-sm text-slate-300">
                   <UploadCloud className="h-4 w-4 text-primary shrink-0" />
                   <span className="truncate">
-                    {cierreEvidenciaFile ? cierreEvidenciaFile.name : 'Seleccionar imagen (JPG/PNG/WEBP) o PDF'}
+                    {cierreEvidenciaFiles.length > 0
+                      ? `${cierreEvidenciaFiles.length} archivo(s) seleccionado(s) — Agregar más`
+                      : 'Seleccionar imágenes (JPG/PNG/WEBP) o PDF'}
                   </span>
                   <input
                     type="file"
+                    multiple
                     className="hidden"
                     accept="image/jpeg,image/png,image/webp,application/pdf"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0] || null;
-                      setCierreEvidenciaFile(file);
-                    }}
+                    onChange={handleSelectCierreFiles}
                   />
                 </label>
+                {cierreEvidenciaFiles.length > 0 && (
+                  <div className="mt-2 space-y-1.5 max-h-32 overflow-y-auto custom-scrollbar pr-1">
+                    {cierreEvidenciaFiles.map((file, idx) => (
+                      <div key={`${file.name}-${idx}`} className="flex items-center justify-between gap-2 bg-slate-800/70 border border-slate-700 rounded-lg px-3 py-1.5 text-xs">
+                        <span className="text-slate-200 truncate">{file.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCierreEvidenciaFiles(prev => prev.filter((_, i) => i !== idx))}
+                          className="text-slate-400 hover:text-rose-400 transition-colors shrink-0"
+                          title="Quitar archivo"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-3 pt-2">

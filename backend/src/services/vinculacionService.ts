@@ -378,4 +378,62 @@ export class VinculacionService {
       connection.release();
     }
   }
+
+  static async resolverAuditoriaSinReembolso(id_vinculacion: number): Promise<{ id_vinculacion: number }> {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [vincRows] = await connection.execute<any[]>(
+        `SELECT id_vinculacion, estado_vinculacion, auditoria_pendiente, fecha_resolucion_auditoria
+         FROM vinculaciones WHERE id_vinculacion = ? FOR UPDATE`,
+        [id_vinculacion]
+      );
+
+      if (vincRows.length === 0) {
+        const err: any = new Error('Vinculación no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const vinculacion = vincRows[0];
+      if (vinculacion.estado_vinculacion !== 'CANCELADA') {
+        const err: any = new Error('Solo se puede resolver la auditoría de una vinculación cancelada.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const [existingRefund] = await connection.execute<any[]>(
+        `SELECT id_transaccion FROM transacciones
+         WHERE id_vinculacion = ? AND tipo_transaccion = 'DEVOLUCION_COMISION' FOR UPDATE`,
+        [id_vinculacion]
+      );
+
+      if (
+        existingRefund.length > 0 ||
+        Number(vinculacion.auditoria_pendiente) === 0 ||
+        vinculacion.fecha_resolucion_auditoria !== null
+      ) {
+        const err: any = new Error('La auditoría de esta vinculación ya fue resuelta.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      await connection.execute(
+        `UPDATE vinculaciones
+         SET auditoria_pendiente = 0,
+             fecha_resolucion_auditoria = NOW()
+         WHERE id_vinculacion = ?`,
+        [id_vinculacion]
+      );
+
+      await connection.commit();
+      return { id_vinculacion };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
 }

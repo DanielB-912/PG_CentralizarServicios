@@ -51,7 +51,8 @@ export class PrestadorController {
       if (!prestador) {
         return res.status(404).json({ error: 'Prestador no encontrado' });
       }
-      res.json(prestador);
+      const portafolio_trabajos = await PrestadorModel.getCompletedPortfolio(id);
+      res.json({ ...prestador, portafolio_trabajos });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

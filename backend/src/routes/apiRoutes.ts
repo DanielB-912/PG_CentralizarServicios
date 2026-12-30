@@ -45,12 +45,15 @@ const uploadEvidencia = multer({
 });
 
 const handleEvidenciaUpload = (req: any, res: any, next: any) => {
-  uploadEvidencia.single('evidencia')(req, res, (err: any) => {
+  uploadEvidencia.array('evidencia', 3)(req, res, (err: any) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(400).json({ error: 'El archivo de evidencia supera el límite máximo permitido de 10 MB.' });
+        return res.status(400).json({ error: 'Cada archivo de evidencia no puede superar el límite máximo de 10 MB.' });
       }
-      return res.status(400).json({ error: err.message || 'Error al procesar el archivo de evidencia.' });
+      if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+        return res.status(400).json({ error: 'Puedes adjuntar un máximo de 3 archivos de evidencia.' });
+      }
+      return res.status(400).json({ error: err.message || 'Error al procesar los archivos de evidencia.' });
     }
     next();
   });
@@ -105,6 +108,7 @@ import { ArchivoController } from '../controllers/archivoController';
 router.get('/admin/reportes', authenticateToken, requireRole(['ADMINISTRADOR']), ReportesController.getDashboardMetrics);
 router.get('/admin/vinculaciones/auditoria', authenticateToken, requireRole(['ADMINISTRADOR']), VinculacionController.getAuditoriasCierre);
 router.post('/admin/vinculaciones/:id/reembolsar', authenticateToken, requireRole(['ADMINISTRADOR']), VinculacionController.reembolsarComision);
+router.post('/admin/vinculaciones/:id/resolver-sin-reembolso', authenticateToken, requireRole(['ADMINISTRADOR']), VinculacionController.resolverSinReembolso);
 router.get('/admin/configuracion/comision', authenticateToken, requireRole(['ADMINISTRADOR']), ConfiguracionController.getComision);
 router.put('/admin/configuracion/comision', authenticateToken, requireRole(['ADMINISTRADOR']), ConfiguracionController.updateComision);
 

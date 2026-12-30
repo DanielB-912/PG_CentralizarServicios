@@ -62,8 +62,8 @@ export class VinculacionController {
       if (!vinculacion) {
         return res.status(404).json({ error: 'Vinculación no encontrada.' });
       }
-      if (vinculacion.estado_vinculacion === 'CANCELADA') {
-        return res.status(400).json({ error: 'No es posible calificar un servicio cancelado.' });
+      if (vinculacion.estado_vinculacion !== 'COMPLETADA') {
+        return res.status(400).json({ error: 'Solo se puede calificar un servicio completado.' });
       }
       const id = await CalificacionModel.create({
         id_vinculacion,
@@ -77,21 +77,36 @@ export class VinculacionController {
   }
 
   static async cerrarVinculacion(req: Request, res: Response) {
+    const uploadedFiles: Express.Multer.File[] = Array.isArray(req.files)
+      ? (req.files as Express.Multer.File[])
+      : req.file
+        ? [req.file]
+        : [];
+
+    const cleanupUploadedFiles = () => {
+      for (const file of uploadedFiles) {
+        if (file?.path && fs.existsSync(file.path)) {
+          try { fs.unlinkSync(file.path); } catch {}
+        }
+      }
+    };
+
     try {
       const id_vinculacion = parseInt(req.params.id, 10);
       if (Number.isNaN(id_vinculacion)) {
-        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        cleanupUploadedFiles();
         return res.status(400).json({ error: 'Identificador de vinculación inválido.' });
       }
       const { id_usuario } = (req as any).user;
       const completadoRaw = req.body.completado;
       if (completadoRaw === undefined || completadoRaw === null || completadoRaw === '') {
-        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        cleanupUploadedFiles();
         return res.status(400).json({ error: 'Debes indicar si el trabajo fue completado o no.' });
       }
       const completado = completadoRaw === true || completadoRaw === 'true' || completadoRaw === '1';
       const observacion_prestador = req.body.observacion_prestador ? String(req.body.observacion_prestador) : '';
-      const evidencia_cierre_url = req.file ? `/uploads/${req.file.filename}` : null;
+      const evidenciaUrls = uploadedFiles.map(f => `/uploads/${f.filename}`);
+      const evidencia_cierre_url = evidenciaUrls.length > 0 ? JSON.stringify(evidenciaUrls) : null;
 
       const result = await VinculacionService.cerrarVinculacion(
         id_vinculacion,
@@ -108,9 +123,7 @@ export class VinculacionController {
         ...result
       });
     } catch (error: any) {
-      if (req.file && fs.existsSync(req.file.path)) {
-        try { fs.unlinkSync(req.file.path); } catch {}
-      }
+      cleanupUploadedFiles();
       res.status(error.statusCode || 400).json({ error: error.message });
     }
   }
@@ -133,6 +146,22 @@ export class VinculacionController {
       const result = await VinculacionService.reembolsarComision(id_vinculacion);
       res.json({
         message: `Comisión de Bs. ${result.monto_reembolsado.toFixed(2)} reembolsada al prestador.`,
+        ...result
+      });
+    } catch (error: any) {
+      res.status(error.statusCode || 400).json({ error: error.message });
+    }
+  }
+
+  static async resolverSinReembolso(req: Request, res: Response) {
+    try {
+      const id_vinculacion = parseInt(req.params.id, 10);
+      if (Number.isNaN(id_vinculacion)) {
+        return res.status(400).json({ error: 'Identificador de vinculación inválido.' });
+      }
+      const result = await VinculacionService.resolverAuditoriaSinReembolso(id_vinculacion);
+      res.json({
+        message: 'Auditoría resuelta sin reembolso de comisión.',
         ...result
       });
     } catch (error: any) {

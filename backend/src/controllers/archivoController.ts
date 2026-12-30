@@ -28,11 +28,11 @@ export class ArchivoController {
         /carnet|ci|cedula|identidad/i.test(r.tipo_documento)
       );
 
-      // Consultar también si corresponde a evidencia de cierre de vinculación
+      // Consultar también si corresponde a evidencia de cierre de vinculación (string suelto o JSON array)
       const [vincRows] = await pool.execute<RowDataPacket[]>(
         `SELECT id_vinculacion FROM vinculaciones 
-         WHERE evidencia_cierre_url LIKE ? OR evidencia_cierre_url LIKE ?`,
-        [`%${filename}`, `%/${filename}`]
+         WHERE evidencia_cierre_url LIKE ?`,
+        [`%${filename}%`]
       );
       const isEvidenciaCierre = vincRows.length > 0 || filename.startsWith('evidencia-');
 

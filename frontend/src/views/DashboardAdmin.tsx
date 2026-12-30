@@ -1,6 +1,6 @@
 import { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import { AuthContext } from '../context/AuthContext';
-import { Users, BarChart3, Settings, LogOut, Search, Plus, Edit2, Trash2, X, Briefcase, Mail, Lock, Eye, EyeOff, UserCircle, FileText, Check, XCircle, Download, Clock, RotateCcw, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Users, BarChart3, Settings, LogOut, Search, Plus, Edit2, Trash2, X, Briefcase, Mail, Lock, Eye, EyeOff, UserCircle, FileText, Check, CheckCircle, XCircle, Download, Clock, RotateCcw, RefreshCw, ShieldAlert } from 'lucide-react';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
 import { MapContainer, TileLayer, Marker, Circle } from 'react-leaflet';
@@ -81,38 +81,72 @@ export const DashboardAdmin = () => {
   const [auditorias, setAuditorias] = useState<any[]>([]);
   const [auditoriaConfirmModal, setAuditoriaConfirmModal] = useState<{
     isOpen: boolean;
-    tipo: 'reembolsar' | 'suspender';
+    tipo: 'reembolsar' | 'resolver_sin_reembolso' | 'suspender';
     auditoria: any | null;
   }>({ isOpen: false, tipo: 'reembolsar', auditoria: null });
   const [processingAuditoria, setProcessingAuditoria] = useState(false);
-  const [documentViewer, setDocumentViewer] = useState<{ isOpen: boolean; url: string; type: string; filename?: string }>({ isOpen: false, url: '', type: '' });
+  const [documentViewer, setDocumentViewer] = useState<{
+    isOpen: boolean;
+    items: { url: string; type: 'pdf' | 'image'; filename: string }[];
+  }>({ isOpen: false, items: [] });
   const [loadingDoc, setLoadingDoc] = useState(false);
-  const [docBlobUrl, setDocBlobUrl] = useState<string | null>(null);
+  const [docBlobUrls, setDocBlobUrls] = useState<string[]>([]);
 
-  const handleOpenDocumentViewer = async (docUrl: string) => {
-    const isPdf = docUrl.toLowerCase().endsWith('.pdf');
-    const type = isPdf ? 'pdf' : 'image';
-    const filename = docUrl.split('/').pop() || 'documento';
-    setDocumentViewer({ isOpen: true, url: '', type, filename });
+  const parseEvidenceUrls = (raw: unknown): string[] => {
+    if (!raw) return [];
+    if (Array.isArray(raw)) {
+      return raw.filter((u): u is string => typeof u === 'string' && u.trim().length > 0);
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return [];
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            return parsed.filter((u): u is string => typeof u === 'string' && u.trim().length > 0);
+          }
+        } catch {}
+      }
+      return [trimmed];
+    }
+    return [];
+  };
+
+  const handleOpenDocumentViewer = async (docInput: string | string[]) => {
+    const urls = Array.isArray(docInput) ? docInput : parseEvidenceUrls(docInput);
+    if (urls.length === 0) return;
+
+    setDocumentViewer({ isOpen: true, items: [] });
     setLoadingDoc(true);
 
     try {
-      const targetUrl = filename ? `/api/archivos/uploads/${filename}` : docUrl;
+      const authToken = token || sessionStorage.getItem('token');
+      const results = await Promise.all(
+        urls.map(async (docUrl) => {
+          const isPdf = docUrl.toLowerCase().endsWith('.pdf');
+          const type: 'pdf' | 'image' = isPdf ? 'pdf' : 'image';
+          const filename = docUrl.split('/').pop() || 'documento';
+          const targetUrl = filename ? `/api/archivos/uploads/${filename}` : docUrl;
 
-      const response = await fetch(targetUrl, {
-        headers: {
-          'Authorization': `Bearer ${token || sessionStorage.getItem('token')}`
-        }
-      });
+          const response = await fetch(targetUrl, {
+            headers: {
+              'Authorization': `Bearer ${authToken}`
+            }
+          });
 
-      if (!response.ok) {
-        throw new Error(`Error ${response.status}: no se pudo cargar el documento.`);
-      }
+          if (!response.ok) {
+            throw new Error(`Error ${response.status}: no se pudo cargar ${filename}.`);
+          }
 
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      setDocBlobUrl(blobUrl);
-      setDocumentViewer({ isOpen: true, url: blobUrl, type, filename });
+          const blob = await response.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          return { url: blobUrl, type, filename };
+        })
+      );
+
+      setDocBlobUrls(results.map(r => r.url));
+      setDocumentViewer({ isOpen: true, items: results });
     } catch (err: any) {
       console.error('Error al obtener documento seguro:', err);
       toast.error('No se pudo cargar el documento sensible: ' + (err.message || 'Error de acceso'));
@@ -122,11 +156,9 @@ export const DashboardAdmin = () => {
   };
 
   const handleCloseDocumentViewer = () => {
-    if (docBlobUrl) {
-      URL.revokeObjectURL(docBlobUrl);
-      setDocBlobUrl(null);
-    }
-    setDocumentViewer({ isOpen: false, url: '', type: '' });
+    docBlobUrls.forEach(url => URL.revokeObjectURL(url));
+    setDocBlobUrls([]);
+    setDocumentViewer({ isOpen: false, items: [] });
   };
 
   // Estado para Crear Usuario
@@ -297,6 +329,11 @@ export const DashboardAdmin = () => {
           headers: { Authorization: `Bearer ${authToken}` }
         });
         toast.success(res.data?.message || 'Comisión reembolsada correctamente.');
+      } else if (auditoriaConfirmModal.tipo === 'resolver_sin_reembolso') {
+        const res = await axios.post(`/api/admin/vinculaciones/${target.id_vinculacion}/resolver-sin-reembolso`, {}, {
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+        toast.success(res.data?.message || 'Auditoría resuelta sin reembolso.');
       } else {
         await axios.patch(`/api/users/${target.cliente_id_usuario}/estado`, {
           estado_activo: 0
@@ -1048,17 +1085,24 @@ export const DashboardAdmin = () => {
                         <p className="text-sm text-slate-200 italic">"{aud.observacion_prestador || 'Sin observación registrada.'}"</p>
                       </div>
 
-                      {aud.evidencia_cierre_url && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDocumentViewer(aud.evidencia_cierre_url)}
-                          className="flex items-center justify-center gap-2 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors text-sm font-medium border border-slate-600/50"
-                        >
-                          <Eye className="h-4 w-4 text-primary" /> Ver / Descargar Evidencia
-                        </button>
-                      )}
+                      {(() => {
+                        const evidenceUrls = parseEvidenceUrls(aud.evidencia_cierre_url);
+                        if (evidenceUrls.length === 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDocumentViewer(evidenceUrls)}
+                            className="flex items-center justify-center gap-2 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors text-sm font-medium border border-slate-600/50"
+                          >
+                            <Eye className="h-4 w-4 text-primary" />
+                            {evidenceUrls.length > 1
+                              ? `Ver / Descargar Evidencias (${evidenceUrls.length})`
+                              : 'Ver / Descargar Evidencia'}
+                          </button>
+                        );
+                      })()}
 
-                      <div className="flex flex-col sm:flex-row gap-2 mt-auto pt-1">
+                      <div className="flex flex-col sm:flex-row flex-wrap gap-2 mt-auto pt-1">
                         <button
                           type="button"
                           disabled={!isPending || isRefunded}
@@ -1071,6 +1115,19 @@ export const DashboardAdmin = () => {
                         >
                           <RotateCcw className="h-4 w-4" />
                           {isRefunded ? 'Comisión Reembolsada' : 'Reembolsar comisión'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isPending || isRefunded}
+                          onClick={() => setAuditoriaConfirmModal({ isOpen: true, tipo: 'resolver_sin_reembolso', auditoria: aud })}
+                          className={`flex-1 py-2.5 px-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors border ${
+                            !isPending || isRefunded
+                              ? 'bg-slate-800/60 border-slate-700 text-slate-500 cursor-not-allowed'
+                              : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
+                          }`}
+                        >
+                          <CheckCircle className="h-4 w-4" />
+                          {!isPending && !isRefunded ? 'Resuelta sin reembolso' : 'Resolver sin reembolso'}
                         </button>
                         <button
                           type="button"
@@ -1213,12 +1270,19 @@ export const DashboardAdmin = () => {
           </button>
           <button 
             onClick={() => setActiveTab('credenciales')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-all ${
+            className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${
               activeTab === 'credenciales' ? 'bg-primary/10 text-primary font-medium' : 'text-textSecondary hover:bg-surface hover:text-white'
             }`}
           >
-            <FileText className="h-5 w-5" />
-            <span>Credenciales</span>
+            <span className="flex items-center space-x-3">
+              <FileText className="h-5 w-5" />
+              <span>Credenciales</span>
+            </span>
+            {credenciales.filter(c => c.estado_validacion === 'PENDIENTE').length > 0 && (
+              <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[11px] font-bold px-2 py-0.5 rounded-full">
+                {credenciales.filter(c => c.estado_validacion === 'PENDIENTE').length}
+              </span>
+            )}
           </button>
           <button 
             onClick={() => setActiveTab('auditoria')}
@@ -1545,49 +1609,61 @@ export const DashboardAdmin = () => {
       {/* Modal Visor de Documentos */}
       {documentViewer.isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/90 backdrop-blur-md">
-          <div className="bg-surface border border-slate-700 rounded-2xl w-full max-w-4xl h-[80vh] flex flex-col shadow-2xl relative animate-in zoom-in-95 duration-200">
+          <div className="bg-surface border border-slate-700 rounded-2xl w-full max-w-4xl h-[85vh] flex flex-col shadow-2xl relative animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between p-4 border-b border-slate-700">
               <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <FileText className="h-5 w-5 text-primary" /> Visor de Documento Seguro
+                <FileText className="h-5 w-5 text-primary" />
+                {documentViewer.items.length > 1
+                  ? `Visor de Documentos (${documentViewer.items.length})`
+                  : 'Visor de Documento Seguro'}
               </h2>
-              <div className="flex items-center gap-2">
-                {documentViewer.url && (
-                  <a
-                    href={documentViewer.url}
-                    download={documentViewer.filename || 'evidencia'}
-                    className="text-xs font-medium text-primary hover:text-white bg-primary/15 hover:bg-primary/30 border border-primary/30 px-3 py-2 rounded-lg flex items-center gap-1.5 transition-colors"
-                  >
-                    <Download className="h-4 w-4" /> Descargar
-                  </a>
-                )}
-                <button onClick={handleCloseDocumentViewer} className="text-textSecondary hover:text-white transition-colors bg-slate-800 p-2 rounded-lg">
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
+              <button onClick={handleCloseDocumentViewer} className="text-textSecondary hover:text-white transition-colors bg-slate-800 p-2 rounded-lg">
+                <X className="h-5 w-5" />
+              </button>
             </div>
             
-            <div className="flex-1 p-4 bg-slate-900/50 flex items-center justify-center overflow-auto">
+            <div className="flex-1 p-4 bg-slate-900/50 overflow-y-auto custom-scrollbar">
               {loadingDoc ? (
-                <div className="flex flex-col items-center justify-center gap-3 text-slate-400">
+                <div className="h-full flex flex-col items-center justify-center gap-3 text-slate-400">
                   <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
-                  <p className="text-sm">Descargando documento seguro con credenciales de administrador...</p>
+                  <p className="text-sm">Descargando documento(s) seguro(s) con credenciales de administrador...</p>
                 </div>
-              ) : documentViewer.url ? (
-                documentViewer.type === 'pdf' ? (
-                  <iframe 
-                    src={documentViewer.url} 
-                    className="w-full h-full rounded-xl border border-slate-700"
-                    title="Visor PDF"
-                  />
-                ) : (
-                  <img 
-                    src={documentViewer.url} 
-                    alt="Documento Credencial" 
-                    className="max-w-full max-h-full rounded-xl object-contain shadow-lg"
-                  />
-                )
+              ) : documentViewer.items.length > 0 ? (
+                <div className={documentViewer.items.length === 1 ? 'h-full flex flex-col gap-3' : 'space-y-6'}>
+                  {documentViewer.items.map((item, idx) => (
+                    <div key={`${item.filename}-${idx}`} className={`bg-slate-800/50 border border-slate-700 rounded-xl p-3 flex flex-col gap-3 ${documentViewer.items.length === 1 ? 'h-full' : ''}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-300 truncate">
+                          Archivo {idx + 1}: {item.filename}
+                        </span>
+                        <a
+                          href={item.url}
+                          download={item.filename || `evidencia-${idx + 1}`}
+                          className="text-xs font-medium text-primary hover:text-white bg-primary/15 hover:bg-primary/30 border border-primary/30 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shrink-0"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Descargar
+                        </a>
+                      </div>
+                      <div className={`flex items-center justify-center bg-slate-950/50 rounded-lg overflow-hidden ${documentViewer.items.length === 1 ? 'flex-1 min-h-0' : 'min-h-[340px]'}`}>
+                        {item.type === 'pdf' ? (
+                          <iframe 
+                            src={item.url} 
+                            className={`w-full rounded-lg border border-slate-700 ${documentViewer.items.length === 1 ? 'h-full' : 'h-[420px]'}`}
+                            title={`Visor PDF ${idx + 1}`}
+                          />
+                        ) : (
+                          <img 
+                            src={item.url} 
+                            alt={`Documento ${idx + 1}`} 
+                            className={`max-w-full rounded-lg object-contain shadow-lg ${documentViewer.items.length === 1 ? 'max-h-full' : 'max-h-[420px]'}`}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               ) : (
-                <div className="text-center text-slate-400 p-6">
+                <div className="h-full flex items-center justify-center text-center text-slate-400 p-6">
                   <p>No se pudo cargar la vista previa del documento.</p>
                 </div>
               )}
@@ -1847,13 +1923,22 @@ export const DashboardAdmin = () => {
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-surface border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl animate-in zoom-in-95 duration-200">
             <h3 className="text-xl font-bold text-white mb-2">
-              {auditoriaConfirmModal.tipo === 'reembolsar' ? '¿Reembolsar comisión?' : '¿Suspender cuenta del cliente?'}
+              {auditoriaConfirmModal.tipo === 'reembolsar'
+                ? '¿Reembolsar comisión?'
+                : auditoriaConfirmModal.tipo === 'resolver_sin_reembolso'
+                  ? '¿Resolver auditoría sin reembolso?'
+                  : '¿Suspender cuenta del cliente?'}
             </h3>
             <p className="text-sm text-textSecondary mb-6 leading-relaxed">
               {auditoriaConfirmModal.tipo === 'reembolsar' ? (
                 <>
                   Se acreditará <strong className="text-emerald-400">Bs. {Number(auditoriaConfirmModal.auditoria.comision_aplicada).toFixed(2)}</strong> al monedero de{' '}
                   <strong className="text-white">{auditoriaConfirmModal.auditoria.prestador_nombres} {auditoriaConfirmModal.auditoria.prestador_apellidos}</strong> y la auditoría quedará resuelta.
+                </>
+              ) : auditoriaConfirmModal.tipo === 'resolver_sin_reembolso' ? (
+                <>
+                  La auditoría de la vinculación <strong className="text-white">#{auditoriaConfirmModal.auditoria.id_vinculacion}</strong> se marcará como{' '}
+                  <strong className="text-amber-300">resuelta sin reembolso</strong>. No se acreditará saldo al prestador y el caso quedará cerrado.
                 </>
               ) : (
                 <>
@@ -1878,7 +1963,9 @@ export const DashboardAdmin = () => {
                 className={`py-2.5 px-5 rounded-xl font-medium transition-all ${
                   auditoriaConfirmModal.tipo === 'reembolsar'
                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/30'
-                    : 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
+                    : auditoriaConfirmModal.tipo === 'resolver_sin_reembolso'
+                      ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-lg shadow-amber-600/30'
+                      : 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
                 }`}
               >
                 {processingAuditoria ? 'Procesando...' : 'Confirmar'}

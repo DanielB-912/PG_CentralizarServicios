@@ -257,6 +257,13 @@ export const Register = () => {
             </div>
           </div>
 
+          {formData.rol === 'PRESTADOR_TECNICO' && (
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 leading-relaxed">
+              <strong className="text-amber-300 block mb-0.5">Verificación obligatoria de Cédula de Identidad (CI)</strong>
+              Al iniciar sesión deberás completar tu especialidad y subir tu CI (Anverso/Reverso) para aprobación administrativa antes de poder recibir o cotizar trabajos.
+            </div>
+          )}
+
           <button 
             type="submit" 
             disabled={!isFormValid}

@@ -29,10 +29,18 @@ export class PrestadorModel {
     return result.insertId;
   }
 
+  private static readonly VERIFIED_CI_EXISTS_SQL = `(
+    (
+      EXISTS(SELECT 1 FROM credenciales c WHERE c.id_usuario = p.id_usuario AND c.estado_validacion = 'APROBADO' AND c.tipo_documento = 'CI_ANVERSO')
+      AND EXISTS(SELECT 1 FROM credenciales c WHERE c.id_usuario = p.id_usuario AND c.estado_validacion = 'APROBADO' AND c.tipo_documento = 'CI_REVERSO')
+    )
+    OR EXISTS(SELECT 1 FROM credenciales c WHERE c.id_usuario = p.id_usuario AND c.estado_validacion = 'APROBADO' AND c.id_credencial <= 24)
+  )`;
+
   static async findByUserId(id_usuario: number): Promise<any | null> {
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT p.*, u.estado_activo as usuario_estado_activo,
-       EXISTS(SELECT 1 FROM credenciales c WHERE c.id_usuario = p.id_usuario AND c.estado_validacion = 'APROBADO') as has_approved_credential,
+       ${this.VERIFIED_CI_EXISTS_SQL} as has_approved_credential,
        (SELECT JSON_ARRAYAGG(JSON_OBJECT('id_credencial', c.id_credencial, 'tipo_documento', c.tipo_documento, 'estado_validacion', c.estado_validacion, 'observaciones_admin', c.observaciones_admin, 'documento_url', c.documento_url)) FROM credenciales c WHERE c.id_usuario = p.id_usuario) as credenciales
        FROM prestadores p
        INNER JOIN usuarios u ON p.id_usuario = u.id_usuario
@@ -112,7 +120,7 @@ export class PrestadorModel {
       FROM prestadores p
       INNER JOIN usuarios u ON p.id_usuario = u.id_usuario
       WHERE u.estado_activo = 1 AND p.estado_activo = 1 
-        AND EXISTS (SELECT 1 FROM credenciales cr WHERE cr.id_usuario = p.id_usuario AND cr.estado_validacion = 'APROBADO')
+        AND ${this.VERIFIED_CI_EXISTS_SQL}
     `;
     const [rows] = await pool.execute<RowDataPacket[]>(query);
     return rows;
@@ -200,7 +208,7 @@ export class PrestadorModel {
       FROM prestadores p
       INNER JOIN usuarios u ON p.id_usuario = u.id_usuario
       WHERE u.estado_activo = 1 AND p.estado_activo = 1 
-        AND EXISTS (SELECT 1 FROM credenciales cr WHERE cr.id_usuario = p.id_usuario AND cr.estado_validacion = 'APROBADO')
+        AND ${this.VERIFIED_CI_EXISTS_SQL}
     `;
 
     if (hasCoords) {
@@ -260,6 +268,23 @@ export class PrestadorModel {
       return rows[0];
     }
     return null;
+  }
+
+  static async getCompletedPortfolio(id_prestador: number): Promise<any[]> {
+    const [rows] = await pool.execute<RowDataPacket[]>(
+      `SELECT v.id_vinculacion,
+              s.tipo_servicio,
+              s.descripcion,
+              s.macrodistrito,
+              COALESCE(v.fecha_cierre_prestador, v.fecha_vinculacion) AS fecha_cierre
+       FROM vinculaciones v
+       INNER JOIN solicitudes s ON v.id_solicitud = s.id_solicitud
+       WHERE v.id_prestador = ? AND v.estado_vinculacion = 'COMPLETADA'
+       ORDER BY COALESCE(v.fecha_cierre_prestador, v.fecha_vinculacion) DESC
+       LIMIT 3`,
+      [id_prestador]
+    );
+    return rows;
   }
 
   static async updateProfile(id_prestador: number, data: Partial<Prestador>): Promise<void> {

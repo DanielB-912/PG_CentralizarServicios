@@ -194,9 +194,44 @@ export const TecnicoPublicProfileModal: React.FC<TecnicoPublicProfileModalProps>
                     </li>
                   </ul>
                 </div>
-                
+
+              {/* Área de Alcance Geográfico */}
+              <div>
+                {profile.lat_cobertura && profile.lng_cobertura && !isNaN(Number(profile.lat_cobertura)) && !isNaN(Number(profile.lng_cobertura)) && Number(profile.lat_cobertura) !== 0 && Number(profile.lng_cobertura) !== 0 ? (
+                  <div className="bg-slate-800/30 rounded-xl border border-slate-700/50 p-4">
+                    <h4 className="text-lg font-bold text-white mb-3 flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" /> Área de Alcance Geográfico</h4>
+                    <div className="h-48 w-full rounded-xl overflow-hidden border border-slate-700 relative z-0">
+                      <MapContainer 
+                        center={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} 
+                        zoom={13} 
+                        style={{ height: "100%", width: "100%" }}
+                      >
+                        <ModalMapUpdater />
+                        <TileLayer
+                          attribution='&copy; OpenStreetMap'
+                          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                        />
+                        <Marker position={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} />
+                        <Circle 
+                          center={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} 
+                          radius={Number(profile.radio_cobertura) || 3000} 
+                          pathOptions={{ color: '#10b981', fillColor: '#10b981', fillOpacity: 0.2 }} 
+                        />
+                      </MapContainer>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bg-indigo-900/20 border border-indigo-500/30 rounded-xl p-4 flex items-start gap-3">
+                    <span className="text-indigo-400 text-xl">ℹ️</span>
+                    <p className="text-sm text-indigo-200">
+                      El prestador no delimitó un área geográfica específica; atiende en todo su macrodistrito base de manera general.
+                    </p>
+                  </div>
+                )}
+              </div>
               </div>
               
+              <div className="space-y-6">
               <div>
                 <h3 className="text-lg font-bold text-white mb-3 flex items-center gap-2">
                   Documentos de Acreditación Validados
@@ -246,41 +281,36 @@ export const TecnicoPublicProfileModal: React.FC<TecnicoPublicProfileModalProps>
                 </div>
               </div>
 
-              {/* Área de Alcance Geográfico */}
-              <div className="mt-6">
-                {profile.lat_cobertura && profile.lng_cobertura && !isNaN(Number(profile.lat_cobertura)) && !isNaN(Number(profile.lng_cobertura)) && Number(profile.lat_cobertura) !== 0 && Number(profile.lng_cobertura) !== 0 ? (
-                  <div className="bg-slate-800/30 rounded-xl border border-slate-700/50 p-4">
-                    <h4 className="text-lg font-bold text-white mb-3 flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" /> Área de Alcance Geográfico</h4>
-                    <div className="h-48 w-full rounded-xl overflow-hidden border border-slate-700 relative z-0">
-                      <MapContainer 
-                        center={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} 
-                        zoom={13} 
-                        style={{ height: "100%", width: "100%" }}
-                      >
-                        <ModalMapUpdater />
-                        <TileLayer
-                          attribution='&copy; OpenStreetMap'
-                          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                        />
-                        <Marker position={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} />
-                        <Circle 
-                          center={[Number(profile.lat_cobertura), Number(profile.lng_cobertura)]} 
-                          radius={Number(profile.radio_cobertura) || 3000} 
-                          pathOptions={{ color: '#10b981', fillColor: '#10b981', fillOpacity: 0.2 }} 
-                        />
-                      </MapContainer>
-                    </div>
+              {/* Portafolio de Trabajos Completados (Últimos 3) */}
+              <div>
+                <h3 className="text-lg font-bold text-white mb-3">Portafolio de Trabajos Completados (Últimos 3)</h3>
+                {!profile.portafolio_trabajos || profile.portafolio_trabajos.length === 0 ? (
+                  <div className="bg-slate-800/30 p-5 rounded-xl border border-slate-700/50 text-center">
+                    <p className="text-textSecondary text-sm">Este profesional aún no registra trabajos completados.</p>
                   </div>
                 ) : (
-                  <div className="bg-indigo-900/20 border border-indigo-500/30 rounded-xl p-4 flex items-start gap-3">
-                    <span className="text-indigo-400 text-xl">ℹ️</span>
-                    <p className="text-sm text-indigo-200">
-                      El prestador no delimitó un área geográfica específica; atiende en todo su macrodistrito base de manera general.
-                    </p>
+                  <div className="space-y-3">
+                    {profile.portafolio_trabajos.map((t: any) => (
+                      <div key={t.id_vinculacion} className="bg-slate-800/30 p-4 rounded-xl border border-slate-700/50">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-medium px-2 py-0.5 rounded">
+                            {t.tipo_servicio}
+                          </span>
+                          <span className="text-xs text-slate-500">{formatDateShort(t.fecha_cierre)}</span>
+                        </div>
+                        <p className="text-slate-300 text-sm mb-2">
+                          {t.descripcion || 'Servicio completado satisfactoriamente.'}
+                        </p>
+                        <div className="flex items-center gap-1 text-xs text-slate-400">
+                          <MapPin className="h-3.5 w-3.5 text-primary shrink-0" />
+                          <span>{t.macrodistrito || 'Cochabamba'}</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
-            </div>
+              </div>
 
             {/* Reseñas de Clientes (Full Width) */}
             <div className="mt-6 col-span-1 md:col-span-2">
@@ -317,6 +347,7 @@ export const TecnicoPublicProfileModal: React.FC<TecnicoPublicProfileModalProps>
               )}
             </div>
 
+          </div>
           </div>
         ) : null}
       </div>

@@ -56,7 +56,7 @@ export class SolicitudModel {
   static async findByClient(id_cliente: number): Promise<any[]> {
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT s.*, 
-              v.id_vinculacion, v.id_prestador, u.nombres as prestador_nombres, u.apellidos as prestador_apellidos, u.telefono as prestador_telefono,
+              v.id_vinculacion, v.estado_vinculacion, v.id_prestador, u.nombres as prestador_nombres, u.apellidos as prestador_apellidos, u.telefono as prestador_telefono,
               cal.id_calificacion,
               (cal.id_calificacion IS NOT NULL) AS calificado,
               (SELECT COUNT(*) FROM ofertas o WHERE o.id_solicitud = s.id_solicitud AND o.estado_oferta IN ('PENDIENTE', 'RECOTIZADA', 'ENVIADA')) as ofertas_pendientes
